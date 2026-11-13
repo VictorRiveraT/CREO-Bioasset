@@ -81,7 +81,7 @@ export const Route = createFileRoute("/ubicaciones")({
 });
 
 function SedeDialog({ trigger }: { trigger: React.ReactNode }) {
-  const { db, saveLocation } = useBio();
+  const { db, refreshDb, canEdit } = useBio();
 
   const [open, setOpen] = useState(false);
   const [nombre, setNombre] = useState("");
@@ -107,6 +107,12 @@ function SedeDialog({ trigger }: { trigger: React.ReactNode }) {
           onSubmit={async (e) => {
             e.preventDefault();
             if (isSubmitting) return;
+
+            if (!canEdit("ubicaciones")) {
+              toast.error("No tienes permisos suficientes para crear sedes.");
+              return;
+            }
+
             const trimmed = nombre.trim();
             if (!trimmed) return;
             const invalidValues = ["___empty___", "n/a", "xd", "test", "asdf"];
@@ -124,14 +130,13 @@ function SedeDialog({ trigger }: { trigger: React.ReactNode }) {
             }
             setIsSubmitting(true);
             try {
-              const n = parseInt(pisos) || 1;
+              const n = Math.max(1, parseInt(pisos) || 1);
 
               const { fetchApi } = await import("@/lib/bioasset/apiClient");
               for (let i = 1; i <= n; i++) {
                 await fetchApi("/inventario/ubicaciones", {
                   method: "POST",
                   body: JSON.stringify({
-                    id: undefined,
                     nombre: "___EMPTY___",
                     descripcion: "",
                     activo: false,
@@ -140,12 +145,12 @@ function SedeDialog({ trigger }: { trigger: React.ReactNode }) {
                   }),
                 });
               }
-              await db.locations; // Trigger refresh
-              window.location.reload();
+              await refreshDb();
 
-              toast.success(`Sede creada con ${n} piso(s)`);
-
+              toast.success(`Sede "${normalized}" creada con ${n} piso(s)`);
               setOpen(false);
+              setNombre("");
+              setPisos("1");
             } catch (err: any) {
               toast.error(err.message || "Error al crear la sede");
             } finally {
@@ -221,7 +226,7 @@ function LocationDialog({
 
   presetPiso?: string;
 }) {
-  const { db, saveLocation } = useBio();
+  const { db, saveLocation, canEdit } = useBio();
 
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -261,6 +266,12 @@ function LocationDialog({
           onSubmit={async (e) => {
             e.preventDefault();
             if (isSubmitting) return;
+
+            if (!canEdit("ubicaciones")) {
+              toast.error("No tienes permisos suficientes para modificar ubicaciones.");
+              return;
+            }
+
             const trimmed = nombre.trim();
             const trimmedDesc = descripcion.trim();
             if (!trimmed) {

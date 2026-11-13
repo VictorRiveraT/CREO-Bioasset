@@ -231,6 +231,8 @@ export function parseUserPermisos(u: any): UserPermissions {
 interface Ctx {
   ready: boolean;
 
+  refreshDb: () => Promise<void>;
+
   db: DB;
 
   user: User | null;
@@ -749,6 +751,8 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
 
   const value: Ctx = {
     ready,
+
+    refreshDb: fetchDb,
 
     db: filteredDb,
 

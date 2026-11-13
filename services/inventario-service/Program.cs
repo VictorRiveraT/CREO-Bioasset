@@ -35,41 +35,253 @@ app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-app.MapGet("/ubicaciones", [Authorize] async (InvDb db) => Results.Ok(new { ubicaciones = await db.Ubicaciones.ToListAsync() }));
-app.MapPost("/ubicaciones", [Authorize(Roles = "admin")] async (Ubicacion dto, InvDb db) => {
+app.MapGet("/ubicaciones", [Authorize] async (InvDb db, HttpContext ctx) => {
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+    bool isGlobal = string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas");
+
+    var list = await db.Ubicaciones.ToListAsync();
+    if (!isGlobal && !string.IsNullOrEmpty(sede)) {
+        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+        var sedesPermitidas = new List<string> { sede.Trim().ToLower() };
+        if (sede.Trim().ToLower() == "surco") sedesPermitidas.Add("santiago de surco");
+        if (sede.Trim().ToLower() == "santiago de surco") sedesPermitidas.Add("surco");
+        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+                if (temp != null) {
+                    foreach (var s in temp) {
+                        var sl = s.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                        var sl = s.GetString()!.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+        }
+        list = list.Where(u => sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower())).ToList();
+    }
+    return Results.Ok(new { ubicaciones = list });
+});
+
+app.MapPost("/ubicaciones", [Authorize] async (Ubicacion dto, InvDb db, HttpContext ctx) => {
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+    var rolNorm = (rol ?? "").Trim().ToLower();
+    bool isAdminRole = rolNorm == "admin" || rolNorm == "administrador";
+    bool isBiomedicoRole = rolNorm == "biomedico";
+    bool isGlobalAdmin = isAdminRole && (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas"));
+
     var cleanNom = (dto.Nombre ?? "").Trim();
     var cleanSede = (dto.Sede ?? "").Trim();
+    if (cleanSede.ToLower() == "surco") cleanSede = "Santiago de Surco";
     var cleanPiso = (dto.Piso ?? "").Trim();
+
+    if (string.IsNullOrEmpty(cleanSede)) {
+        return Results.BadRequest(new { error = "La sede es obligatoria." });
+    }
+
+    // Creación de una NUEVA SEDE (placeholder ___EMPTY___)
+    if (cleanNom == "___EMPTY___") {
+        if (!isGlobalAdmin) {
+            return Results.Forbid();
+        }
+    } else {
+        // Creación de un ÁREA dentro de una sede
+        if (!isAdminRole && !isBiomedicoRole) {
+            return Results.Forbid();
+        }
+        if (!isGlobalAdmin) {
+            var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+            var sedesPermitidas = new List<string>();
+            if (!string.IsNullOrEmpty(sede)) {
+                var sl = sede.Trim().ToLower();
+                sedesPermitidas.Add(sl);
+                if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+            }
+            if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+                try {
+                    var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+                    if (temp != null) {
+                        foreach (var s in temp) {
+                            var sl = s.Trim().ToLower();
+                            sedesPermitidas.Add(sl);
+                            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                        }
+                    }
+                } catch {}
+                try {
+                    var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+                    foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                        if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                            var sl = s.GetString()!.Trim().ToLower();
+                            sedesPermitidas.Add(sl);
+                            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                        }
+                    }
+                } catch {}
+            }
+            if (!sedesPermitidas.Contains(cleanSede.ToLower())) {
+                return Results.Forbid();
+            }
+        }
+    }
+
     var existing = await db.Ubicaciones.AnyAsync(u => u.Nombre.Trim().ToLower() == cleanNom.ToLower() && u.Sede.Trim().ToLower() == cleanSede.ToLower() && u.Piso.Trim().ToLower() == cleanPiso.ToLower() && u.Nombre != "___EMPTY___");
     if (existing) {
         return Results.BadRequest(new { error = $"Ya existe el área '{cleanNom}' en {cleanSede}, {cleanPiso}." });
     }
+
+    dto.Id = dto.Id != Guid.Empty ? dto.Id : Guid.NewGuid();
     dto.Nombre = cleanNom;
     dto.Sede = cleanSede;
     dto.Piso = cleanPiso;
     db.Ubicaciones.Add(dto);
     await db.SaveChangesAsync();
-    return Results.Created("", dto);
+    return Results.Created($"/ubicaciones/{dto.Id}", dto);
 });
-app.MapPut("/ubicaciones/{id}", [Authorize(Roles = "admin")] async (Guid id, Ubicacion dto, InvDb db) => {
+
+app.MapPut("/ubicaciones/{id}", [Authorize] async (Guid id, Ubicacion dto, InvDb db, HttpContext ctx) => {
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+    var rolNorm = (rol ?? "").Trim().ToLower();
+    bool isAdminRole = rolNorm == "admin" || rolNorm == "administrador";
+    bool isBiomedicoRole = rolNorm == "biomedico";
+    bool isGlobalAdmin = isAdminRole && (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas"));
+
+    var u = await db.Ubicaciones.FindAsync(id);
+    if (u == null) return Results.NotFound(new { error = "Ubicación no encontrada." });
+
+    if (!isGlobalAdmin) {
+        if (!isAdminRole && !isBiomedicoRole) return Results.Forbid();
+
+        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+        var sedesPermitidas = new List<string>();
+        if (!string.IsNullOrEmpty(sede)) {
+            var sl = sede.Trim().ToLower();
+            sedesPermitidas.Add(sl);
+            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+        }
+        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+                if (temp != null) {
+                    foreach (var s in temp) {
+                        var sl = s.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                        var sl = s.GetString()!.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+        }
+        if (!sedesPermitidas.Contains(u.Sede.Trim().ToLower()) || 
+            (!string.IsNullOrEmpty(dto.Sede) && !sedesPermitidas.Contains(dto.Sede.Trim().ToLower()))) {
+            return Results.Forbid();
+        }
+    }
+
     var cleanNom = (dto.Nombre ?? "").Trim();
-    var cleanSede = (dto.Sede ?? "").Trim();
-    var cleanPiso = (dto.Piso ?? "").Trim();
-    var conflict = await db.Ubicaciones.AnyAsync(u => u.Id != id && u.Nombre.Trim().ToLower() == cleanNom.ToLower() && u.Sede.Trim().ToLower() == cleanSede.ToLower() && u.Piso.Trim().ToLower() == cleanPiso.ToLower() && u.Nombre != "___EMPTY___");
+    var cleanSede = (dto.Sede ?? u.Sede).Trim();
+    if (cleanSede.ToLower() == "surco") cleanSede = "Santiago de Surco";
+    var cleanPiso = (dto.Piso ?? u.Piso).Trim();
+
+    var conflict = await db.Ubicaciones.AnyAsync(x => x.Id != id && x.Nombre.Trim().ToLower() == cleanNom.ToLower() && x.Sede.Trim().ToLower() == cleanSede.ToLower() && x.Piso.Trim().ToLower() == cleanPiso.ToLower() && x.Nombre != "___EMPTY___");
     if (conflict) {
         return Results.BadRequest(new { error = $"Ya existe el área '{cleanNom}' en {cleanSede}, {cleanPiso}." });
     }
-    var u = await db.Ubicaciones.FindAsync(id);
-    if(u!=null) { u.Nombre = cleanNom; u.Descripcion = dto.Descripcion; u.Activo = dto.Activo; u.Sede = cleanSede; u.Piso = cleanPiso; await db.SaveChangesAsync(); }
-    return Results.Ok();
+    
+    u.Nombre = cleanNom; 
+    u.Descripcion = dto.Descripcion; 
+    u.Activo = dto.Activo; 
+    u.Sede = cleanSede; 
+    u.Piso = cleanPiso; 
+    await db.SaveChangesAsync();
+    return Results.Ok(u);
 });
-app.MapDelete("/ubicaciones/{id}", [Authorize(Roles = "admin")] async (Guid id, InvDb db) => {
+
+app.MapDelete("/ubicaciones/{id}", [Authorize] async (Guid id, InvDb db, HttpContext ctx) => {
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+    var rolNorm = (rol ?? "").Trim().ToLower();
+    bool isAdminRole = rolNorm == "admin" || rolNorm == "administrador";
+    bool isGlobalAdmin = isAdminRole && (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas"));
+
+    var u = await db.Ubicaciones.FindAsync(id);
+    if (u == null) return Results.NotFound();
+
+    if (!isGlobalAdmin) {
+        if (!isAdminRole) return Results.Forbid();
+
+        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+        var sedesPermitidas = new List<string>();
+        if (!string.IsNullOrEmpty(sede)) {
+            var sl = sede.Trim().ToLower();
+            sedesPermitidas.Add(sl);
+            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+        }
+        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+                if (temp != null) {
+                    foreach (var s in temp) {
+                        var sl = s.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                        var sl = s.GetString()!.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+        }
+        if (!sedesPermitidas.Contains(u.Sede.Trim().ToLower())) {
+            return Results.Forbid();
+        }
+    }
+
     var hasActivos = await db.Activos.AnyAsync(a => a.UbicacionId == id);
     if (hasActivos) {
         return Results.BadRequest(new { error = "No se puede eliminar la ubicación porque tiene equipos asignados." });
     }
-    var u = await db.Ubicaciones.FindAsync(id);
-    if(u!=null) { db.Ubicaciones.Remove(u); await db.SaveChangesAsync(); }
+    db.Ubicaciones.Remove(u); 
+    await db.SaveChangesAsync();
     return Results.Ok();
 });
 
@@ -353,46 +565,22 @@ app.MapPost("/movimientos", [Authorize] async (Movimiento dto, InvDb db) => {
 
 using (var scope = app.Services.CreateScope()) { 
     var dbContext = scope.ServiceProvider.GetRequiredService<InvDb>();
-    try {
-        var creator = (Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade)dbContext.Database;
-        var relationalCreator = creator.GetService<Microsoft.EntityFrameworkCore.Storage.IRelationalDatabaseCreator>();
-        relationalCreator.EnsureCreated();
-        relationalCreator.CreateTables();
-    } catch {}
-    try {
-        dbContext.Database.ExecuteSqlRaw(@"
-            IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[inventario].[Marcas]') AND type in (N'U'))
-            BEGIN
-                CREATE TABLE [inventario].[Marcas] (
-                    [Id] uniqueidentifier NOT NULL,
-                    [Nombre] nvarchar(max) NOT NULL,
-                    [ModelosJson] nvarchar(max) NOT NULL,
-                    CONSTRAINT [PK_Marcas] PRIMARY KEY ([Id])
-                )
-            END
-        ");
-        if (!dbContext.Marcas.Any()) {
-            dbContext.Marcas.Add(new Marca { Nombre = "Philips", ModelosJson = "[\"IntelliVue MX400\", \"IntelliVue MX450\", \"Efficia CM100\", \"Epiq 7\", \"Sparq\"]" });
-            dbContext.Marcas.Add(new Marca { Nombre = "Mindray", ModelosJson = "[\"BeneVision N12\", \"BeneHeart D3\", \"PM-8000\", \"Resona 7\", \"SV300\"]" });
-            dbContext.Marcas.Add(new Marca { Nombre = "Drager", ModelosJson = "[\"Evita V500\", \"Savina 300\", \"Fabius Plus\", \"Infinity Delta\"]" });
-            dbContext.Marcas.Add(new Marca { Nombre = "Zoll", ModelosJson = "[\"R Series\", \"X Series\", \"AED Plus\"]" });
-            dbContext.Marcas.Add(new Marca { Nombre = "B. Braun", ModelosJson = "[\"Infusomat Space\", \"Perfusor Space\"]" });
-            dbContext.Marcas.Add(new Marca { Nombre = "Baxter", ModelosJson = "[\"Sigma Spectrum\", \"Colleague 3 CX\"]" });
-            dbContext.Marcas.Add(new Marca { Nombre = "Puritan Bennett", ModelosJson = "[\"980\", \"840\"]" });
-            dbContext.Marcas.Add(new Marca { Nombre = "GE Healthcare", ModelosJson = "[\"CARESCAPE B450\", \"Vivid T8\", \"MAC 2000\", \"LOGIQ E9\"]" });
-            dbContext.Marcas.Add(new Marca { Nombre = "Nihon Kohden", ModelosJson = "[\"Life Scope TR\", \"Cardiofax S\"]" });
-            dbContext.Marcas.Add(new Marca { Nombre = "Medtronic", ModelosJson = "[\"PB 980\", \"Lifepak 15\"]" });
-            dbContext.SaveChanges();
-        }
-    } catch (Exception e) {
-        Console.WriteLine(e);
-    }
+
+    // 1. Schema inventario
     try {
         dbContext.Database.ExecuteSqlRaw(@"
             IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = 'inventario')
             BEGIN
                 EXEC('CREATE SCHEMA [inventario]');
             END;
+        ");
+    } catch (Exception e) {
+        Console.WriteLine($"[Inventario Init Schema Error]: {e.Message}");
+    }
+
+    // 2. Tabla Ubicaciones y columnas
+    try {
+        dbContext.Database.ExecuteSqlRaw(@"
             IF NOT EXISTS (SELECT * FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'inventario' AND t.name = 'Ubicaciones')
             BEGIN
                 CREATE TABLE [inventario].[Ubicaciones] (
@@ -404,6 +592,23 @@ using (var scope = app.Services.CreateScope()) {
                     [Piso] NVARCHAR(100) NOT NULL DEFAULT 'Piso 1'
                 );
             END;
+        ");
+        dbContext.Database.ExecuteSqlRaw(@"
+            IF EXISTS (SELECT * FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'inventario' AND t.name = 'Ubicaciones')
+            BEGIN
+                IF COL_LENGTH('[inventario].[Ubicaciones]', 'Sede') IS NULL
+                    ALTER TABLE [inventario].[Ubicaciones] ADD [Sede] NVARCHAR(100) NOT NULL DEFAULT 'Sede Principal';
+                IF COL_LENGTH('[inventario].[Ubicaciones]', 'Piso') IS NULL
+                    ALTER TABLE [inventario].[Ubicaciones] ADD [Piso] NVARCHAR(100) NOT NULL DEFAULT 'Piso 1';
+            END;
+        ");
+    } catch (Exception e) {
+        Console.WriteLine($"[Inventario Init Ubicaciones Error]: {e.Message}");
+    }
+
+    // 3. Tabla Activos y columnas
+    try {
+        dbContext.Database.ExecuteSqlRaw(@"
             IF NOT EXISTS (SELECT * FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'inventario' AND t.name = 'Activos')
             BEGIN
                 CREATE TABLE [inventario].[Activos] (
@@ -422,6 +627,23 @@ using (var scope = app.Services.CreateScope()) {
                     [activo] BIT NOT NULL DEFAULT 1
                 );
             END;
+        ");
+        dbContext.Database.ExecuteSqlRaw(@"
+            IF EXISTS (SELECT * FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'inventario' AND t.name = 'Activos')
+            BEGIN
+                IF COL_LENGTH('[inventario].[Activos]', 'Criticidad') IS NULL
+                    ALTER TABLE [inventario].[Activos] ADD [Criticidad] NVARCHAR(50) NOT NULL DEFAULT 'Media';
+                IF COL_LENGTH('[inventario].[Activos]', 'activo') IS NULL
+                    ALTER TABLE [inventario].[Activos] ADD [activo] BIT NOT NULL DEFAULT 1;
+            END;
+        ");
+    } catch (Exception e) {
+        Console.WriteLine($"[Inventario Init Activos Error]: {e.Message}");
+    }
+
+    // 4. Tabla Movimientos
+    try {
+        dbContext.Database.ExecuteSqlRaw(@"
             IF NOT EXISTS (SELECT * FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'inventario' AND t.name = 'Movimientos')
             BEGIN
                 CREATE TABLE [inventario].[Movimientos] (
@@ -437,20 +659,40 @@ using (var scope = app.Services.CreateScope()) {
             END;
         ");
     } catch (Exception e) {
-        Console.WriteLine($"[Inventario Init Tables Error]: {e.Message}");
+        Console.WriteLine($"[Inventario Init Movimientos Error]: {e.Message}");
     }
+
+    // 5. Tabla Marcas y seed
     try {
         dbContext.Database.ExecuteSqlRaw(@"
-            IF NOT EXISTS(SELECT * FROM sys.columns WHERE Name = N'Sede' AND Object_ID = Object_ID(N'[inventario].[Ubicaciones]'))
+            IF NOT EXISTS (SELECT * FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'inventario' AND t.name = 'Marcas')
             BEGIN
-                ALTER TABLE [inventario].[Ubicaciones] ADD Sede NVARCHAR(MAX) NULL
-                ALTER TABLE [inventario].[Ubicaciones] ADD Piso NVARCHAR(MAX) NULL
-            END
+                CREATE TABLE [inventario].[Marcas] (
+                    [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY DEFAULT NEWID(),
+                    [Nombre] NVARCHAR(MAX) NOT NULL,
+                    [ModelosJson] NVARCHAR(MAX) NOT NULL
+                );
+            END;
         ");
-        dbContext.Database.ExecuteSqlRaw(@"
-            UPDATE [inventario].[Ubicaciones] SET Sede = 'Sede Principal' WHERE Sede IS NULL;
-            UPDATE [inventario].[Ubicaciones] SET Piso = 'Piso 1' WHERE Piso IS NULL;
-        ");
+        if (!dbContext.Marcas.Any()) {
+            dbContext.Marcas.Add(new Marca { Nombre = "Philips", ModelosJson = "[\"IntelliVue MX400\", \"IntelliVue MX450\", \"Efficia CM100\", \"Epiq 7\", \"Sparq\"]" });
+            dbContext.Marcas.Add(new Marca { Nombre = "Mindray", ModelosJson = "[\"BeneVision N12\", \"BeneHeart D3\", \"PM-8000\", \"Resona 7\", \"SV300\"]" });
+            dbContext.Marcas.Add(new Marca { Nombre = "Drager", ModelosJson = "[\"Evita V500\", \"Savina 300\", \"Fabius Plus\", \"Infinity Delta\"]" });
+            dbContext.Marcas.Add(new Marca { Nombre = "Zoll", ModelosJson = "[\"R Series\", \"X Series\", \"AED Plus\"]" });
+            dbContext.Marcas.Add(new Marca { Nombre = "B. Braun", ModelosJson = "[\"Infusomat Space\", \"Perfusor Space\"]" });
+            dbContext.Marcas.Add(new Marca { Nombre = "Baxter", ModelosJson = "[\"Sigma Spectrum\", \"Colleague 3 CX\"]" });
+            dbContext.Marcas.Add(new Marca { Nombre = "Puritan Bennett", ModelosJson = "[\"980\", \"840\"]" });
+            dbContext.Marcas.Add(new Marca { Nombre = "GE Healthcare", ModelosJson = "[\"CARESCAPE B450\", \"Vivid T8\", \"MAC 2000\", \"LOGIQ E9\"]" });
+            dbContext.Marcas.Add(new Marca { Nombre = "Nihon Kohden", ModelosJson = "[\"Life Scope TR\", \"Cardiofax S\"]" });
+            dbContext.Marcas.Add(new Marca { Nombre = "Medtronic", ModelosJson = "[\"PB 980\", \"Lifepak 15\"]" });
+            dbContext.SaveChanges();
+        }
+    } catch (Exception e) {
+        Console.WriteLine($"[Inventario Init Marcas Error]: {e.Message}");
+    }
+
+    // 6. Tabla OpcionesCatalogo
+    try {
         dbContext.Database.ExecuteSqlRaw(@"
             IF NOT EXISTS (SELECT * FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'inventario' AND t.name = 'OpcionesCatalogo')
             BEGIN
@@ -467,7 +709,26 @@ using (var scope = app.Services.CreateScope()) {
             END;
         ");
     } catch (Exception e) {
-        Console.WriteLine(e);
+        Console.WriteLine($"[Inventario Init OpcionesCatalogo Error]: {e.Message}");
+    }
+
+    // 7. Seed de Ubicaciones iniciales si está vacío
+    try {
+        if (!dbContext.Ubicaciones.Any()) {
+            dbContext.Ubicaciones.AddRange(new[] {
+                new Ubicacion { Nombre = "Emergencia", Descripcion = "Sala de Triaje y Emergencias", Sede = "Miraflores", Piso = "Piso 1", Activo = true },
+                new Ubicacion { Nombre = "UCI Adultos", Descripcion = "Unidad de Cuidados Intensivos", Sede = "Miraflores", Piso = "Piso 2", Activo = true },
+                new Ubicacion { Nombre = "Laboratorio", Descripcion = "Análisis clínicos", Sede = "San Isidro", Piso = "Piso 1", Activo = true },
+                new Ubicacion { Nombre = "Quirófano A", Descripcion = "Centro Quirúrgico Principal", Sede = "San Isidro", Piso = "Piso 3", Activo = true },
+                new Ubicacion { Nombre = "Imagenología", Descripcion = "Rayos X, RM y Tomografía", Sede = "Santiago de Surco", Piso = "Sótano 1", Activo = true },
+                new Ubicacion { Nombre = "Pediatría", Descripcion = "Hospitalización Infantil", Sede = "Santiago de Surco", Piso = "Piso 2", Activo = true },
+                new Ubicacion { Nombre = "Cardiología", Descripcion = "Pabellón de Cardiología", Sede = "Lima Centro", Piso = "Piso 4", Activo = true },
+                new Ubicacion { Nombre = "Almacén Central", Descripcion = "Almacén de equipos de reserva", Sede = "Lima Centro", Piso = "Sótano 2", Activo = true }
+            });
+            dbContext.SaveChanges();
+        }
+    } catch (Exception e) {
+        Console.WriteLine($"[Inventario Init Ubicaciones Seed Error]: {e.Message}");
     }
 }
 app.Run();
