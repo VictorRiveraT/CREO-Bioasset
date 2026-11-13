@@ -547,6 +547,9 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
     if (token) {
       fetchApi("/auth/me")
         .then((res) => {
+          if (res?.token) {
+            localStorage.setItem(TOKEN_KEY, res.token);
+          }
           if (
             res.user.permisos &&
             typeof res.user.permisos === "string" &&

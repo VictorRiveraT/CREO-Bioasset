@@ -443,18 +443,37 @@ app.MapPost("/reset", async (ResetDto req, AuthDb db) => {
 
 
 app.MapGet("/me", [Authorize] (HttpContext ctx, AuthDb db) => {
-    var id = Guid.Parse(ctx.User.FindFirst("id")?.Value);
+    var idClaim = ctx.User.FindFirst("id")?.Value;
+    if (string.IsNullOrEmpty(idClaim) || !Guid.TryParse(idClaim, out var id)) return Results.Unauthorized();
     var user = db.Usuarios.Find(id);
     if(user == null) return Results.NotFound();
     if(!user.Activo) return Results.Unauthorized();
 
-
     if(user.AccesoHasta.HasValue && user.AccesoHasta.Value.Date < DateTime.UtcNow.Date) return Results.Unauthorized();
 
+    var tokenRole = ctx.User.FindFirst(ClaimTypes.Role)?.Value;
+    string? freshToken = null;
+    if (tokenRole != null && !string.Equals(tokenRole, user.Rol, StringComparison.OrdinalIgnoreCase)) {
+        var tokenHandler = new JwtSecurityTokenHandler();
+        var key = Encoding.UTF8.GetBytes(app.Configuration["Jwt:Secret"]);
+        var tokenDescriptor = new SecurityTokenDescriptor {
+            Subject = new ClaimsIdentity(new[] { 
+                new Claim("id", user.Id.ToString()), 
+                new Claim(ClaimTypes.Role, user.Rol),
+                new Claim("sede", user.Sede ?? "Todas"),
+                new Claim("sedeTemporal", user.SedeTemporal ?? "[]")
+            }),
+            Expires = DateTime.UtcNow.AddDays(7),
+            SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
+        };
+        var token = tokenHandler.CreateToken(tokenDescriptor);
+        freshToken = tokenHandler.WriteToken(token);
+    }
 
-    return Results.Ok(new { user = new { id = user.Id, nombre = user.Nombre, email = user.Email, rol = user.Rol, activo = user.Activo, permisos = user.Permisos, sede = user.Sede, accesoHasta = user.AccesoHasta, sedeTemporal = user.SedeTemporal, sedeTemporalHasta = user.SedeTemporalHasta }});
-
-
+    return Results.Ok(new { 
+        user = new { id = user.Id, nombre = user.Nombre, email = user.Email, rol = user.Rol, activo = user.Activo, permisos = user.Permisos, sede = user.Sede, accesoHasta = user.AccesoHasta, sedeTemporal = user.SedeTemporal, sedeTemporalHasta = user.SedeTemporalHasta },
+        token = freshToken
+    });
 });
 
 
