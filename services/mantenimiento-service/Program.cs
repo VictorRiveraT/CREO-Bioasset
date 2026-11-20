@@ -14,7 +14,10 @@ using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddCors();
-builder.Services.AddDbContext<MantDb>(o => o.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
+builder.Services.AddDbContext<MantDb>(o => o.UseSqlServer(
+    builder.Configuration.GetConnectionString("Default"),
+    sqlOpts => sqlOpts.EnableRetryOnFailure(5, TimeSpan.FromSeconds(10), null)
+));
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options => {
@@ -77,6 +80,59 @@ async Task<string?> ProcessObservacionesWithUploads(string? obsJson) {
     return obsJson;
 }
 
+static List<string> GetUserAllowedSedes(HttpContext ctx) {
+    var list = new List<string>();
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    if (!string.IsNullOrEmpty(sede)) {
+        var sl = sede.Trim().ToLower();
+        list.Add(sl);
+        if (sl == "surco") list.Add("santiago de surco");
+        if (sl == "santiago de surco") list.Add("surco");
+    }
+    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+    if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+        var today = DateTime.UtcNow.AddHours(-5).Date;
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+            if (temp != null) {
+                foreach (var s in temp) {
+                    var sl = s.Trim().ToLower();
+                    list.Add(sl);
+                    if (sl == "surco") list.Add("santiago de surco");
+                    if (sl == "santiago de surco") list.Add("surco");
+                }
+            }
+        } catch {}
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+            foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                    bool expired = false;
+                    if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
+                        if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
+                            expired = true;
+                        }
+                    }
+                    if (!expired) {
+                        var sl = s.GetString()!.Trim().ToLower();
+                        list.Add(sl);
+                        if (sl == "surco") list.Add("santiago de surco");
+                        if (sl == "santiago de surco") list.Add("surco");
+                    }
+                }
+            }
+        } catch {}
+    }
+    return list.Distinct().ToList();
+}
+
+static bool IsUserGlobal(HttpContext ctx) {
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+    var rolNorm = (rol ?? "").Trim().ToLower();
+    return (rolNorm == "admin" || rolNorm == "administrador") && (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas"));
+}
+
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
 app.MapPost("/upload", [Authorize] async (System.Text.Json.Nodes.JsonObject req) => {
@@ -88,18 +144,14 @@ app.MapPost("/upload", [Authorize] async (System.Text.Json.Nodes.JsonObject req)
 });
 
 app.MapGet("/mantenimientos", [Authorize] async (MantDb db, HttpContext ctx, int page = 1, int limit = 1000) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-    var sedes = new List<string>();
-    if(sede != null) sedes.Add(sede);
-    if(!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-        try { var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal); if(temp != null) sedes.AddRange(temp); } catch {}
-        try { var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal); foreach(var t in temp) { if(t.TryGetProperty("sede", out var s)) sedes.Add(s.GetString()); } } catch {}
-    }
     var q = db.Mantenimientos.AsQueryable();
-    if (rol != "admin" && sede != "Todas") {
-        var allowedUbicaciones = await db.Ubicaciones.Where(u => sedes.Contains(u.Sede)).Select(u => u.Id).ToListAsync();
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
+        var allUbicaciones = await db.Ubicaciones.ToListAsync();
+        var allowedUbicaciones = allUbicaciones
+            .Where(u => sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower()))
+            .Select(u => u.Id)
+            .ToList();
         var allowedActivos = await db.Activos.Where(a => allowedUbicaciones.Contains(a.UbicacionId)).Select(a => a.Id).ToListAsync();
         q = q.Where(m => allowedActivos.Contains(m.ActivoId));
     }
@@ -108,19 +160,29 @@ app.MapGet("/mantenimientos", [Authorize] async (MantDb db, HttpContext ctx, int
     return Results.Ok(new { mantenimientos = items, total, page, limit });
 });
 
-app.MapGet("/mantenimientos/{id}", [Authorize] async (Guid id, MantDb db) => {
+app.MapGet("/mantenimientos/{id}", [Authorize] async (Guid id, MantDb db, HttpContext ctx) => {
     var m = await db.Mantenimientos.FindAsync(id);
-    return m != null ? Results.Ok(new { mantenimiento = m }) : Results.NotFound();
+    if (m == null) return Results.NotFound();
+
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
+        var a = await db.Activos.FindAsync(m.ActivoId);
+        if (a != null) {
+            var u = await db.Ubicaciones.FindAsync(a.UbicacionId);
+            if (u == null || !sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower())) return Results.Forbid();
+        }
+    }
+
+    return Results.Ok(new { mantenimiento = m });
 });
 
 app.MapPost("/mantenimientos", [Authorize(Roles = "admin,biomedico")] async (CreateMantenimientoDto dto, MantDb db, HttpContext ctx) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    if (rol != "admin" && sede != "Todas") {
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         var a = await db.Activos.FindAsync(dto.ActivoId);
         if (a != null) {
             var u = await db.Ubicaciones.FindAsync(a.UbicacionId);
-            if (u == null || u.Sede != sede) return Results.Forbid();
+            if (u == null || !sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower())) return Results.Forbid();
         }
     }
     var userIdStr = ctx.User.FindFirst("id")?.Value;
@@ -174,17 +236,17 @@ app.MapPost("/mantenimientos", [Authorize(Roles = "admin,biomedico")] async (Cre
 });
 
 app.MapPut("/mantenimientos/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, System.Text.Json.Nodes.JsonObject dto, MantDb db, HttpContext ctx) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
     var m = await db.Mantenimientos.FindAsync(id);
-    if(m != null && rol != "admin" && sede != "Todas") {
+    if (m == null) return Results.NotFound();
+
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         var a = await db.Activos.FindAsync(m.ActivoId);
-        if(a != null) {
+        if (a != null) {
             var u = await db.Ubicaciones.FindAsync(a.UbicacionId);
-            if(u == null || u.Sede != sede) return Results.Forbid();
+            if (u == null || !sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower())) return Results.Forbid();
         }
     }
-    if (m == null) return Results.NotFound();
 
     if (dto.TryGetPropertyValue("estado", out var est) && est != null) m.Estado = est.ToString();
     if (dto.TryGetPropertyValue("descripcion", out var desc) && desc != null) m.Descripcion = desc.ToString();
@@ -241,18 +303,14 @@ app.MapPut("/mantenimientos/{id}", [Authorize(Roles = "admin,biomedico")] async 
 });
 
 app.MapGet("/incidencias", [Authorize] async (MantDb db, HttpContext ctx, int page = 1, int limit = 1000) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-    var sedes = new List<string>();
-    if(sede != null) sedes.Add(sede);
-    if(!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-        try { var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal); if(temp != null) sedes.AddRange(temp); } catch {}
-        try { var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal); foreach(var t in temp) { if(t.TryGetProperty("sede", out var s)) sedes.Add(s.GetString()); } } catch {}
-    }
     var q = db.Incidencias.AsQueryable();
-    if (rol != "admin" && sede != "Todas") {
-        var allowedUbicaciones = await db.Ubicaciones.Where(u => sedes.Contains(u.Sede)).Select(u => u.Id).ToListAsync();
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
+        var allUbicaciones = await db.Ubicaciones.ToListAsync();
+        var allowedUbicaciones = allUbicaciones
+            .Where(u => sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower()))
+            .Select(u => u.Id)
+            .ToList();
         var allowedActivos = await db.Activos.Where(a => allowedUbicaciones.Contains(a.UbicacionId)).Select(a => a.Id).ToListAsync();
         q = q.Where(i => allowedActivos.Contains(i.ActivoId));
     }
@@ -261,19 +319,27 @@ app.MapGet("/incidencias", [Authorize] async (MantDb db, HttpContext ctx, int pa
     return Results.Ok(new { incidencias = items, total, page, limit });
 });
 
-app.MapGet("/incidencias/{id}", [Authorize] async (Guid id, MantDb db) => {
+app.MapGet("/incidencias/{id}", [Authorize] async (Guid id, MantDb db, HttpContext ctx) => {
     var i = await db.Incidencias.FindAsync(id);
-    return i != null ? Results.Ok(new { incidencia = i }) : Results.NotFound();
+    if (i == null) return Results.NotFound();
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
+        var a = await db.Activos.FindAsync(i.ActivoId);
+        if (a != null) {
+            var u = await db.Ubicaciones.FindAsync(a.UbicacionId);
+            if (u == null || !sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower())) return Results.Forbid();
+        }
+    }
+    return Results.Ok(new { incidencia = i });
 });
 
 app.MapPost("/incidencias", [Authorize] async (CreateIncidenciaDto dto, MantDb db, HttpContext ctx) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    if (rol != "admin" && sede != "Todas") {
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         var a = await db.Activos.FindAsync(dto.ActivoId);
         if (a != null) {
             var u = await db.Ubicaciones.FindAsync(a.UbicacionId);
-            if (u == null || u.Sede != sede) return Results.Forbid();
+            if (u == null || !sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower())) return Results.Forbid();
         }
     }
     var userIdStr = ctx.User.FindFirst("id")?.Value;
@@ -283,12 +349,12 @@ app.MapPost("/incidencias", [Authorize] async (CreateIncidenciaDto dto, MantDb d
         Id = Guid.NewGuid(),
         ActivoId = dto.ActivoId,
         Titulo = dto.Titulo ?? "",
-        Estado = dto.Estado ?? "Abierta",
+        Estado = "Abierta",
         RelacionadaId = dto.RelacionadaId,
-        FechaOcurrencia = dto.FechaOcurrencia,
+        FechaOcurrencia = dto.FechaOcurrencia ?? DateTime.UtcNow.ToString("yyyy-MM-dd"),
         Descripcion = dto.Descripcion,
         Prioridad = dto.Prioridad ?? "Media",
-        UsuarioId = dto.UsuarioId.HasValue && dto.UsuarioId.Value != Guid.Empty ? dto.UsuarioId.Value : (userGuid != Guid.Empty ? userGuid : null),
+        UsuarioId = userGuid != Guid.Empty ? userGuid : dto.UsuarioId,
         FechaCreacion = !string.IsNullOrEmpty(dto.FechaCreacion) ? dto.FechaCreacion : DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
     };
     db.Incidencias.Add(entity);
@@ -297,18 +363,33 @@ app.MapPost("/incidencias", [Authorize] async (CreateIncidenciaDto dto, MantDb d
     return Results.Created($"/incidencias/{entity.Id}", entity);
 });
 
-app.MapPut("/incidencias/{id}", [Authorize] async (Guid id, UpdateIncidenciaDto dto, MantDb db, HttpContext ctx) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+app.MapPut("/incidencias/{id}", [Authorize(Roles = "admin,biomedico,asistencial")] async (Guid id, UpdateIncidenciaDto dto, MantDb db, HttpContext ctx) => {
     var i = await db.Incidencias.FindAsync(id);
-    if(i != null && rol != "admin" && sede != "Todas") {
+    if (i == null) return Results.NotFound();
+
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         var a = await db.Activos.FindAsync(i.ActivoId);
-        if(a != null) {
+        if (a != null) {
             var u = await db.Ubicaciones.FindAsync(a.UbicacionId);
-            if(u == null || u.Sede != sede) return Results.Forbid();
+            if (u == null || !sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower())) return Results.Forbid();
         }
     }
-    if (i == null) return Results.NotFound();
+
+    var rol = (ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "").Trim().ToLower();
+    var userIdStr = ctx.User.FindFirst("id")?.Value;
+
+    if (rol == "asistencial") {
+        if (i.UsuarioId.HasValue && !string.IsNullOrEmpty(userIdStr) && Guid.TryParse(userIdStr, out var callerGuid)) {
+            if (i.UsuarioId.Value != callerGuid) {
+                return Results.Forbid();
+            }
+        }
+        if (!string.IsNullOrEmpty(dto.Estado) && dto.Estado != i.Estado) {
+            return Results.Forbid();
+        }
+    }
+
     if (!string.IsNullOrEmpty(dto.Estado)) i.Estado = dto.Estado;
     if (!string.IsNullOrEmpty(dto.Titulo)) i.Titulo = dto.Titulo;
     if (dto.RelacionadaId.HasValue) i.RelacionadaId = dto.RelacionadaId;
@@ -468,16 +549,36 @@ public class UpdateIncidenciaDto {
 }
 
 static class EventBus {
+    private static IConnection? _connection;
+    private static readonly object _lock = new object();
+
+    private static IConnection GetConnection() {
+        if (_connection != null && _connection.IsOpen) return _connection;
+        lock (_lock) {
+            if (_connection != null && _connection.IsOpen) return _connection;
+            var factory = new ConnectionFactory() { 
+                HostName = Environment.GetEnvironmentVariable("RABBITMQ_HOST") ?? "rabbitmq",
+                AutomaticRecoveryEnabled = true,
+                NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
+            };
+            _connection = factory.CreateConnection();
+            return _connection;
+        }
+    }
+
     public static void Publish(string queue, object message) {
         try {
-            var factory = new ConnectionFactory() { HostName = "rabbitmq" };
-            using var connection = factory.CreateConnection();
-            using var channel = connection.CreateModel();
+            var conn = GetConnection();
+            using var channel = conn.CreateModel();
             channel.QueueDeclare(queue: queue, durable: false, exclusive: false, autoDelete: false, arguments: null);
             var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
             channel.BasicPublish(exchange: "", routingKey: queue, basicProperties: null, body: body);
         } catch (Exception e) {
-            Console.WriteLine($"RabbitMQ Publish Error: {e.Message}");
+            Console.WriteLine($"RabbitMQ Publish Error ({queue}): {e.Message}");
+            lock (_lock) {
+                try { _connection?.Dispose(); } catch {}
+                _connection = null;
+            }
         }
     }
 }

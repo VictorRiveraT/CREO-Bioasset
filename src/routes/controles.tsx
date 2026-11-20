@@ -60,8 +60,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { useBio } from "@/lib/bioasset/store";
-import { CATEGORIES, type OpcionCatalogo } from "@/lib/bioasset/types";
+import {
+  useBio,
+  parseClaseActivoMeta,
+  formatClaseActivoDescripcion,
+  deriveClasePrefix,
+} from "@/lib/bioasset/store";
+import { type OpcionCatalogo } from "@/lib/bioasset/types";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/controles")({
@@ -83,6 +88,8 @@ export function ControlesPage() {
     user,
     isAdmin,
     isBiomedico,
+    isGlobalSedeUser,
+    authorizedSedes,
     categorias,
     addOpcionCatalogo,
     updateOpcionCatalogo,
@@ -197,6 +204,22 @@ export function ControlesPage() {
           {/* TAB 1: EQUIPOS */}
           <TabsContent value="equipos" className="space-y-6 focus-visible:outline-none">
             <CatalogoSection
+              titulo="Clases de Activo Patrimonial"
+              descripcion="Clasificación patrimonial (Biomédico, Tecnológico, Mobiliario, Instrumental) que define los tipos de activo y prefijos al registrar equipos."
+              tipo="clase_activo"
+              icon={Boxes}
+              showPrefix={true}
+              opciones={opcionesFiltradas("clase_activo")}
+              sedesDisponibles={sedesDisponibles}
+              currentSede={user?.sede || "Todas"}
+              isGlobalSedeUser={isGlobalSedeUser}
+              authorizedSedes={authorizedSedes}
+              onAdd={addOpcionCatalogo}
+              onUpdate={updateOpcionCatalogo}
+              onDelete={deleteOpcionCatalogo}
+            />
+
+            <CatalogoSection
               titulo="Categorías de Equipos"
               descripcion="Clasificaciones funcionales aplicadas al registrar o filtrar activos biomédicos."
               tipo="categoria_equipo"
@@ -204,6 +227,8 @@ export function ControlesPage() {
               opciones={opcionesFiltradas("categoria_equipo")}
               sedesDisponibles={sedesDisponibles}
               currentSede={user?.sede || "Todas"}
+              isGlobalSedeUser={isGlobalSedeUser}
+              authorizedSedes={authorizedSedes}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -217,6 +242,8 @@ export function ControlesPage() {
               opciones={opcionesFiltradas("estado_equipo")}
               sedesDisponibles={sedesDisponibles}
               currentSede={user?.sede || "Todas"}
+              isGlobalSedeUser={isGlobalSedeUser}
+              authorizedSedes={authorizedSedes}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -242,6 +269,8 @@ export function ControlesPage() {
               opciones={opcionesFiltradas("motivo_traslado")}
               sedesDisponibles={sedesDisponibles}
               currentSede={user?.sede || "Todas"}
+              isGlobalSedeUser={isGlobalSedeUser}
+              authorizedSedes={authorizedSedes}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -258,6 +287,8 @@ export function ControlesPage() {
               opciones={opcionesFiltradas("tipo_mantenimiento")}
               sedesDisponibles={sedesDisponibles}
               currentSede={user?.sede || "Todas"}
+              isGlobalSedeUser={isGlobalSedeUser}
+              authorizedSedes={authorizedSedes}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -271,6 +302,8 @@ export function ControlesPage() {
               opciones={opcionesFiltradas("resultado_mantenimiento")}
               sedesDisponibles={sedesDisponibles}
               currentSede={user?.sede || "Todas"}
+              isGlobalSedeUser={isGlobalSedeUser}
+              authorizedSedes={authorizedSedes}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -279,7 +312,7 @@ export function ControlesPage() {
             <FallasCatalogSection
               opciones={opcionesFiltradas("falla_frecuente")}
               marcas={db.marcas || []}
-              categorias={Array.from(new Set([...(categorias || []), ...CATEGORIES]))}
+              categorias={categorias || []}
               sedesDisponibles={sedesDisponibles}
               currentSede={user?.sede || "Todas"}
               onAdd={addOpcionCatalogo}
@@ -301,9 +334,12 @@ interface CatalogoSectionProps {
   descripcion: string;
   tipo: string;
   icon: any;
+  showPrefix?: boolean;
   opciones: OpcionCatalogo[];
   sedesDisponibles: string[];
   currentSede: string;
+  isGlobalSedeUser?: boolean;
+  authorizedSedes?: string[];
   onAdd: (op: Partial<OpcionCatalogo>) => Promise<any>;
   onUpdate: (id: string, op: Partial<OpcionCatalogo>) => Promise<any>;
   onDelete: (id: string) => Promise<any>;
@@ -314,9 +350,12 @@ function CatalogoSection({
   descripcion,
   tipo,
   icon: Icon,
+  showPrefix = false,
   opciones,
   sedesDisponibles,
   currentSede,
+  isGlobalSedeUser = true,
+  authorizedSedes = [],
   onAdd,
   onUpdate,
   onDelete,
@@ -330,6 +369,7 @@ function CatalogoSection({
   // Form state
   const [formData, setFormData] = useState({
     valor: "",
+    prefijo: "",
     descripcion: "",
     sede: currentSede || "Todas",
     orden: 0,
@@ -357,10 +397,15 @@ function CatalogoSection({
   const openCreateModal = () => {
     setEditingItem(null);
     const maxOrden = opciones.reduce((max, op) => Math.max(max, op.orden ?? 0), 0);
+    const defaultSede = isGlobalSedeUser
+      ? (currentSede && currentSede !== "todas" ? currentSede : "Todas")
+      : (authorizedSedes[0] || currentSede || "Todas");
+
     setFormData({
       valor: "",
+      prefijo: "",
       descripcion: "",
-      sede: currentSede || "Todas",
+      sede: defaultSede,
       orden: maxOrden + 1,
       activo: true,
     });
@@ -369,9 +414,11 @@ function CatalogoSection({
 
   const openEditModal = (item: OpcionCatalogo) => {
     setEditingItem(item);
+    const meta = parseClaseActivoMeta(item.valor, item.descripcion);
     setFormData({
       valor: item.valor,
-      descripcion: item.descripcion || "",
+      prefijo: meta.prefijo,
+      descripcion: showPrefix ? meta.descripcion : (item.descripcion || ""),
       sede: item.sede || "Todas",
       orden: item.orden ?? 0,
       activo: item.activo,
@@ -386,12 +433,16 @@ function CatalogoSection({
       return;
     }
 
+    const finalDescripcion = showPrefix
+      ? formatClaseActivoDescripcion(formData.prefijo, formData.descripcion)
+      : formData.descripcion.trim();
+
     setIsSubmitting(true);
     try {
       if (editingItem) {
         await onUpdate(editingItem.id, {
           valor: formData.valor.trim(),
-          descripcion: formData.descripcion.trim(),
+          descripcion: finalDescripcion,
           sede: formData.sede,
           orden: Number(formData.orden),
           activo: formData.activo,
@@ -401,7 +452,7 @@ function CatalogoSection({
         await onAdd({
           tipo,
           valor: formData.valor.trim(),
-          descripcion: formData.descripcion.trim(),
+          descripcion: finalDescripcion,
           sede: formData.sede,
           orden: Number(formData.orden),
           activo: formData.activo,
@@ -509,6 +560,7 @@ function CatalogoSection({
             <TableHeader>
               <TableRow className="bg-muted/30">
                 <TableHead className="w-16 text-center text-xs">Orden</TableHead>
+                {showPrefix && <TableHead className="w-20 text-xs">Prefijo</TableHead>}
                 <TableHead className="text-xs">Nombre / Valor</TableHead>
                 <TableHead className="text-xs hidden md:table-cell">Descripción</TableHead>
                 <TableHead className="text-xs">Sede</TableHead>
@@ -519,68 +571,87 @@ function CatalogoSection({
             <TableBody>
               {opcionesFiltradas.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground text-sm">
+                  <TableCell colSpan={showPrefix ? 7 : 6} className="text-center py-8 text-muted-foreground text-sm">
                     {busqueda ? "No se encontraron opciones para tu búsqueda." : "No hay opciones registradas para este catálogo."}
                   </TableCell>
                 </TableRow>
               ) : (
-                opcionesFiltradas.map((item) => (
-                  <TableRow key={item.id} className={!item.activo ? "opacity-60 bg-muted/20" : ""}>
-                    <TableCell className="text-center font-mono text-xs text-muted-foreground">
-                      {item.orden ?? 0}
-                    </TableCell>
-                    <TableCell className="font-medium text-sm">
-                      <div className="flex items-center gap-2">
-                        <span>{item.valor}</span>
-                        {!item.activo && (
-                          <Badge variant="secondary" className="text-[10px] px-1 py-0">
-                            Inactivo
+                opcionesFiltradas.map((item) => {
+                  const meta = parseClaseActivoMeta(item.valor, item.descripcion);
+                  const isItemGlobal = !item.sede || item.sede === "Todas";
+                  const canManageItem = isGlobalSedeUser || (!isItemGlobal && authorizedSedes.includes(item.sede || ""));
+
+                  return (
+                    <TableRow key={item.id} className={!item.activo ? "opacity-60 bg-muted/20" : ""}>
+                      <TableCell className="text-center font-mono text-xs text-muted-foreground">
+                        {item.orden ?? 0}
+                      </TableCell>
+                      {showPrefix && (
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className="font-mono text-xs font-semibold bg-primary/10 text-primary border-primary/20"
+                          >
+                            {meta.prefijo}-
                           </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground hidden md:table-cell max-w-xs truncate">
-                      {item.descripcion || "—"}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={item.sede && item.sede !== "Todas" ? "outline" : "secondary"}
-                        className="text-xs font-normal"
-                      >
-                        {item.sede || "Todas"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Switch
-                        checked={item.activo}
-                        onCheckedChange={() => handleToggleActivo(item)}
-                        aria-label="Activar o desactivar opción"
-                      />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-8"
-                          onClick={() => openEditModal(item)}
-                          title="Editar"
+                        </TableCell>
+                      )}
+                      <TableCell className="font-medium text-sm">
+                        <div className="flex items-center gap-2">
+                          <span>{item.valor}</span>
+                          {!item.activo && (
+                            <Badge variant="secondary" className="text-[10px] px-1 py-0">
+                              Inactivo
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground hidden md:table-cell max-w-xs truncate">
+                        {showPrefix ? (meta.descripcion || "—") : (item.descripcion || "—")}
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={item.sede && item.sede !== "Todas" ? "outline" : "secondary"}
+                          className="text-xs font-normal"
                         >
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                          onClick={() => setDeleteConfirmItem(item)}
-                          title="Eliminar"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))
+                          {item.sede || "Todas"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <Switch
+                          checked={item.activo}
+                          disabled={!canManageItem}
+                          onCheckedChange={() => handleToggleActivo(item)}
+                          aria-label="Activar o desactivar opción"
+                        />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-8"
+                            disabled={!canManageItem}
+                            onClick={() => openEditModal(item)}
+                            title={canManageItem ? "Editar" : "Opción global protegida (sólo administrador central)"}
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                            disabled={!canManageItem}
+                            onClick={() => setDeleteConfirmItem(item)}
+                            title={canManageItem ? "Eliminar" : "Opción global protegida (sólo administrador central)"}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
               )}
             </TableBody>
           </Table>
@@ -609,12 +680,43 @@ function CatalogoSection({
                 </Label>
                 <Input
                   id="valor"
-                  placeholder="Ej: Odontología, En calibración, etc."
+                  placeholder={showPrefix ? "Ej: Mobiliario, Instrumental, Equipo Biomédico..." : "Ej: Odontología, En calibración, etc."}
                   value={formData.valor}
-                  onChange={(e) => setFormData({ ...formData, valor: e.target.value })}
+                  onChange={(e) => {
+                    const newValor = e.target.value;
+                    const autoPrefix = showPrefix && !formData.prefijo ? deriveClasePrefix(newValor) : formData.prefijo;
+                    setFormData({ ...formData, valor: newValor, prefijo: autoPrefix });
+                  }}
                   required
                 />
               </div>
+
+              {showPrefix && (
+                <div className="space-y-2">
+                  <Label htmlFor="prefijo">
+                    Prefijo Patrimonial (Código) <span className="text-destructive">*</span>
+                  </Label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="prefijo"
+                      placeholder="Ej: MO, IN, BM, TI"
+                      className="font-mono uppercase w-36"
+                      maxLength={6}
+                      value={formData.prefijo}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          prefijo: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ""),
+                        })
+                      }
+                      required
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      Generará códigos correlativos como <strong>{formData.prefijo || "ACT"}-001</strong>
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2">
                 <Label htmlFor="descripcion">Descripción (opcional)</Label>
@@ -638,8 +740,8 @@ function CatalogoSection({
                       <SelectValue placeholder="Seleccionar sede" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="Todas">Todas las sedes (Global)</SelectItem>
-                      {sedesDisponibles.map((s) => (
+                      {isGlobalSedeUser && <SelectItem value="Todas">Todas las sedes (Global)</SelectItem>}
+                      {(isGlobalSedeUser ? sedesDisponibles : authorizedSedes).map((s) => (
                         <SelectItem key={s} value={s}>
                           {s}
                         </SelectItem>
@@ -1064,7 +1166,9 @@ function parseFallaMeta(raw: string | undefined) {
         detalle: p.detalle || "",
       };
     }
-  } catch {}
+  } catch (err) {
+    console.debug("controles: Error al parsear descripcion de falla", err);
+  }
   return { categoria: "Todas", marca: "Todas", modelo: "Todos", detalle: raw };
 }
 
@@ -1205,42 +1309,6 @@ function FallasCatalogSection({
     }
   };
 
-  const handleSeedDefaults = async () => {
-    setIsSubmitting(true);
-    const defaults = [
-      { valor: "Falla de encendido / No inicia", categoria: "Todas", marca: "Todas", modelo: "Todos", detalle: "Problema en cable poder o circuito fuente" },
-      { valor: "Falla en sensor SpO2 / Cables ECG", categoria: "Monitoreo", marca: "Todas", modelo: "Todos", detalle: "Sensor desconectado o cable roto" },
-      { valor: "Fuga de aire / presión en manguera NIBP", categoria: "Monitoreo", marca: "Todas", modelo: "Todos", detalle: "Manguito o conector rápido agrietado" },
-      { valor: "Error de calibración en celda de O2", categoria: "Soporte vital", marca: "Dräger", modelo: "Fabius Plus", detalle: "Celda de oxígeno agotada" },
-      { valor: "Batería degradada / no retiene carga", categoria: "Soporte vital", marca: "B. Braun", modelo: "Infusomat Space", detalle: "Batería de litio superó ciclos de vida" },
-      { valor: "Pantalla táctil o perilla no responde", categoria: "Monitoreo", marca: "Philips", modelo: "IntelliVue MX400", detalle: "Encoder rotativo descalibrado" },
-      { valor: "Alarma persistente sin causa aparente", categoria: "Todas", marca: "Todas", modelo: "Todos", detalle: "Sensor sucio o umbral desajustado" },
-      { valor: "Fallo de palas / descarga de desfibrilador", categoria: "Reanimación", marca: "Mindray", modelo: "BeneHeart D3", detalle: "Error de sincronismo o impedancia alta" },
-      { valor: "Descalibración o lectura errónea en cartucho", categoria: "Laboratorio", marca: "Abbott", modelo: "i-STAT 1", detalle: "Error de temperatura o pines sucios" },
-      { valor: "Problema de conexión / red / impresión", categoria: "Tecnológico / TI", marca: "Todas", modelo: "Todos", detalle: "Falla en tarjeta de red o puerto serial" },
-    ];
-
-    try {
-      for (let i = 0; i < defaults.length; i++) {
-        const d = defaults[i];
-        if (!d) continue;
-        await onAdd({
-          tipo: "falla_frecuente",
-          valor: d.valor,
-          descripcion: JSON.stringify({ categoria: d.categoria, marca: d.marca, modelo: d.modelo, detalle: d.detalle }),
-          sede: "Todas",
-          orden: i + 1,
-          activo: true,
-        });
-      }
-      toast.success("Catálogo inicializado con 10 fallas frecuentes biomédicas.");
-    } catch {
-      toast.error("Error al inicializar fallas.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   // Filtrado en tabla
   const itemsFiltrados = useMemo(() => {
     const term = busqueda.trim().toLowerCase();
@@ -1286,18 +1354,6 @@ function FallasCatalogSection({
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          {opciones.length === 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5 text-xs text-amber-600 border-amber-300 hover:bg-amber-50"
-              onClick={handleSeedDefaults}
-              disabled={isSubmitting}
-            >
-              <Sparkles className="size-3.5" />
-              Cargar fallas sugeridas
-            </Button>
-          )}
           {opciones.length > 0 && (
             <Button
               variant="outline"

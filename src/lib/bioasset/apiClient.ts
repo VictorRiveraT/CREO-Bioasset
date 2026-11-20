@@ -10,7 +10,7 @@ export async function fetchApi(path: string, options: RequestInit = {}) {
   // Prevenir Path Traversal en rutas relativas
   const safePath = path.replace(/\.\./g, "");
 
-  const token = localStorage.getItem("bioasset.token");
+  const token = typeof window !== "undefined" ? localStorage.getItem("bioasset.token") : null;
   const headers = new Headers(options.headers || {});
 
   // Adjuntar cabecera Anti-CSRF

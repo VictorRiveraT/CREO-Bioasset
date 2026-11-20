@@ -25,7 +25,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { daysUntil, formatDate, useBio } from "@/lib/bioasset/store";
-import { EQUIPMENT_STATUSES } from "@/lib/bioasset/types";
 import { encryptUrlParam } from "@/lib/bioasset/security";
 
 export const Route = createFileRoute("/")({
@@ -93,7 +92,7 @@ function Kpi({
 }
 
 function Dashboard() {
-  const { db, locationName, user } = useBio();
+  const { db, locationName, user, estadosEquipo } = useBio();
   const eq = db.equipment;
 
   const temporalSedesList = useMemo(() => {
@@ -141,9 +140,13 @@ function Dashboard() {
     (e) => e.estado !== "De baja" && daysUntil(e.proximoMantenimiento) < 0,
   );
 
-  const porEstado = EQUIPMENT_STATUSES.map((s) => ({ name: s, value: count(s) })).filter(
-    (d) => d.value > 0,
-  );
+  const statusesList =
+    estadosEquipo && estadosEquipo.length > 0
+      ? estadosEquipo
+      : Array.from(new Set(eq.map((e) => e.estado).filter(Boolean)));
+  const porEstado = statusesList
+    .map((s) => ({ name: s, value: count(s) }))
+    .filter((d) => d.value > 0);
   const porCategoria = Object.entries(
     eq.reduce<Record<string, number>>((acc, e) => {
       acc[e.categoria] = (acc[e.categoria] ?? 0) + 1;

@@ -7,7 +7,6 @@ export default defineConfig({
   vite: {
     server: {
       allowedHosts: [
-        "canberra-rescue-journals-steal.trycloudflare.com",
         ".trycloudflare.com",
         "all",
       ],

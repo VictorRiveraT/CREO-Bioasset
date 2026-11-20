@@ -77,7 +77,7 @@ function DetalleEquipo() {
   const { id: rawId } = Route.useParams();
   const id = decryptUrlParam(rawId);
 
-  const { db, locationName, userName, addIncident, addMovement, updateAlerta, user, canEdit } = useBio();
+  const { db, locationName, userName, addIncident, addMovement, updateAlerta, user, canEdit, resolveEquipmentClase } = useBio();
 
   const [equipo, setEquipo] = useState<Equipment | null>(null);
   const [loading, setLoading] = useState(true);
@@ -114,7 +114,6 @@ function DetalleEquipo() {
         origenId: equipo.ubicacionId,
         destinoId: equipo.ubicacionId,
         motivo: `Cambio a 'Fuera de servicio' por reporte de avería (${fechaOcurrencia}): ${incidentTitle}`,
-        usuarioId: user?.id || "",
         fecha: new Date().toISOString(),
       }).catch((e) => console.warn("Traceability movement error:", e));
 
@@ -156,7 +155,8 @@ function DetalleEquipo() {
   }
 
   const isGlobalUser =
-    user?.email === "admin@bioasset.pe" ||
+    ((user?.rol || "").toLowerCase() === "admin" &&
+      (!(user?.sede) || (user?.sede || "").toLowerCase().includes("todas"))) ||
     (user?.sede || "").toLowerCase().includes("todas");
 
   const isAuthorizedLocation =
@@ -231,7 +231,10 @@ function DetalleEquipo() {
 
   const printLabel = () => {
     const printWin = window.open("", "_blank", "width=600,height=500");
-    if (!printWin) return;
+    if (!printWin) {
+      toast.error("Por favor habilita las ventanas emergentes en tu navegador para imprimir la etiqueta patrimonial.");
+      return;
+    }
     const svgElement = document.getElementById("equipment-qr-code");
     const svgHtml = svgElement ? svgElement.outerHTML : "";
     printWin.document.write(`
@@ -314,7 +317,7 @@ function DetalleEquipo() {
                   </DialogHeader>
                   <div className="grid gap-4 py-4">
                     <div className="grid gap-2">
-                      <Label htmlFor="eq-falla-fecha">Fecha y hora de ocurrencia (QA-059)</Label>
+                      <Label htmlFor="eq-falla-fecha">Fecha y hora de ocurrencia</Label>
                       <Input
                         id="eq-falla-fecha"
                         type="datetime-local"
@@ -371,7 +374,7 @@ function DetalleEquipo() {
             <div className="flex items-center gap-2">
               <AlertTriangle className="size-4 text-purple-600 dark:text-purple-400" />
               <CardTitle className="text-sm font-bold text-purple-900 dark:text-purple-200">
-                Eventos Críticos de Telemetría (Bus RabbitMQ - QA-068)
+                Eventos Críticos de Telemetría
               </CardTitle>
             </div>
             <Badge variant="outline" className="border-purple-500/40 text-[10px] uppercase font-bold text-purple-700 dark:text-purple-300">
@@ -442,6 +445,30 @@ function DetalleEquipo() {
                   {equipo.codigo}
                 </span>
               }
+            />
+            <Field
+              label="Clase de activo"
+              value={(() => {
+                const resolved = resolveEquipmentClase(equipo);
+                const p = (resolved.prefijo || "BM").toUpperCase();
+                const colorClass =
+                  p === "TI"
+                    ? "text-blue-600 dark:text-blue-400 border-blue-400/30 bg-blue-500/10"
+                    : p === "MO" || p === "MB"
+                    ? "text-purple-600 dark:text-purple-400 border-purple-400/30 bg-purple-500/10"
+                    : p === "IN" || p === "IQ"
+                    ? "text-amber-600 dark:text-amber-400 border-amber-400/30 bg-amber-500/10"
+                    : "text-emerald-600 dark:text-emerald-400 border-emerald-400/30 bg-emerald-500/10";
+
+                return (
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="outline" className={`font-mono text-[10px] px-1.5 py-0 ${colorClass}`}>
+                      {p}-
+                    </Badge>
+                    <span className="font-medium text-xs sm:text-sm">{resolved.valor}</span>
+                  </div>
+                );
+              })()}
             />
             <Field label="Nombre" value={equipo.nombre} />
             <Field label="Categoría" value={equipo.categoria} />
@@ -618,7 +645,9 @@ function DetalleEquipo() {
                     try {
                       const p = JSON.parse(m.observaciones || "");
                       if (p && p.cotizacion) cot = p.cotizacion;
-                    } catch {}
+                    } catch (err) {
+                      console.debug("equipos: Error al parsear cotizacion en observaciones", err);
+                    }
                     const costVal = cot?.totalGeneral || m.costo;
                     if (costVal === undefined || costVal === null || isNaN(Number(costVal))) return null;
                     const num = Number(costVal);
@@ -713,7 +742,7 @@ function DetalleEquipo() {
                   return str.startsWith("data:image/") || /\.(png|jpe?g|webp|gif|svg|bmp)(\?.*)?$/i.test(str);
                 };
 
-                if (fotos.length === 0 && isImageEvidence(m.archivoBase64)) {
+                if (fotos.length === 0 && m.archivoBase64 && isImageEvidence(m.archivoBase64)) {
                   fotos = [m.archivoBase64];
                 }
 

@@ -60,6 +60,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
+
 import {
   Pencil,
   Trash2,
@@ -74,6 +77,13 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  CalendarClock,
+  Clock,
+  Calendar,
+  Mail,
+  CheckCircle,
+  Send,
+  Building,
 } from "lucide-react";
 
 import {
@@ -82,6 +92,58 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+export interface ReportConfigItem {
+  id: string;
+  usuarioId: string;
+  nombre: string;
+  email: string;
+  rol: string;
+  sede: string;
+  sedeTemporal?: string;
+  permisos: string;
+  activo: boolean;
+  horaEnvio: string;
+  frecuencia: string;
+  diaSemana: number;
+  diaMes: number;
+  incluirKpis: boolean;
+  incluirAlertas: boolean;
+  incluirMantenimientos: boolean;
+  ultimoEnvio: string | null;
+  fechaCreacion: string;
+  fechaModificacion: string;
+}
+
+const DIAS_SEMANA: { [key: number]: string } = {
+  1: "Lunes",
+  2: "Martes",
+  3: "Miércoles",
+  4: "Jueves",
+  5: "Viernes",
+  6: "Sábado",
+  7: "Domingo",
+};
+
+function formatHora(h: string) {
+  if (!h) return "05:00 a. m.";
+  const parts = h.split(":");
+  if (parts.length < 2) return h;
+  let hh = parseInt(parts[0] || "0", 10);
+  const mm = parts[1];
+  const ampm = hh >= 12 ? "p. m." : "a. m.";
+  if (hh === 0) hh = 12;
+  else if (hh > 12) hh -= 12;
+  return `${hh.toString().padStart(2, "0")}:${mm} ${ampm}`;
+}
+
+function formatFrecuencia(f: string, diaSemana?: number, diaMes?: number) {
+  const norm = (f || "Diario").toLowerCase();
+  if (norm === "laborables") return "Lunes a Viernes (Días laborables)";
+  if (norm === "semanal") return `Semanal (Cada ${DIAS_SEMANA[diaSemana || 1] || "Lunes"})`;
+  if (norm === "mensual") return `Mensual (Día ${diaMes || 1} de cada mes)`;
+  return "Todos los días (Diario)";
+}
 
 export const Route = createFileRoute("/usuarios")({
   head: () => ({
@@ -95,6 +157,33 @@ function UsuariosPage() {
   const { db, isAdmin, isAuditor, toggleUser, user, addUser } = useBio();
 
   const [open, setOpen] = useState(false);
+
+  // Estados de configuraciones de reportes por usuario
+  const [reportConfigs, setReportConfigs] = useState<Record<string, ReportConfigItem>>({});
+  const [loadingReports, setLoadingReports] = useState(false);
+
+  const loadReportConfigs = async () => {
+    try {
+      setLoadingReports(true);
+      const res = await fetchApi("/alertas/reportes-config");
+      const list: ReportConfigItem[] = res.configuraciones || [];
+      const map: Record<string, ReportConfigItem> = {};
+      list.forEach((item) => {
+        map[item.usuarioId] = item;
+      });
+      setReportConfigs(map);
+    } catch (err) {
+      console.error("Error al cargar configuraciones de reportes:", err);
+    } finally {
+      setLoadingReports(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAdmin) {
+      loadReportConfigs();
+    }
+  }, [isAdmin]);
 
   const [nombre, setNombre] = useState("");
 
@@ -129,7 +218,8 @@ function UsuariosPage() {
   const [filterRol, setFilterRol] = useState("todos");
 
   const isGlobalUser =
-    user?.email === "admin@bioasset.pe" ||
+    ((user?.rol || "").toLowerCase() === "admin" &&
+      (!(user?.sede) || (user?.sede || "").toLowerCase().includes("todas"))) ||
     (user?.sede || "").toLowerCase().includes("todas");
 
   const [filterSede, setFilterSede] = useState(
@@ -630,7 +720,13 @@ function UsuariosPage() {
 
             <TableBody>
               {pagedUsers.map((u) => (
-                <UserRow key={u.id} userItem={u} sedesList={sedesList} />
+                <UserRow
+                  key={u.id}
+                  userItem={u}
+                  sedesList={sedesList}
+                  reportConfig={reportConfigs[u.id]}
+                  onReloadReports={loadReportConfigs}
+                />
               ))}
               {filteredUsers.length === 0 && (
                 <TableRow>
@@ -733,13 +829,26 @@ function UsuariosPage() {
   );
 }
 
-function UserRow({ userItem, sedesList }: { userItem: any; sedesList: any[] }) {
+function UserRow({
+  userItem,
+  sedesList,
+  reportConfig,
+  onReloadReports,
+}: {
+  userItem: any;
+  sedesList: any[];
+  reportConfig?: ReportConfigItem;
+  onReloadReports: () => void;
+}) {
   const { db, user: currentUser, toggleUser, updateUser, deleteUser, isAdmin } = useBio();
 
-  const isSuperAdmin = userItem.email === "admin@bioasset.pe";
+  const isSuperAdmin =
+    (userItem.rol === "admin" || userItem.rol === "administrador") &&
+    (!userItem.sede || userItem.sede === "Todas" || userItem.sede.toLowerCase().includes("todas"));
 
   const isGlobalAdmin =
-    currentUser?.email === "admin@bioasset.pe" ||
+    ((currentUser?.rol || "").toLowerCase() === "admin" &&
+      (!(currentUser?.sede) || (currentUser?.sede || "").toLowerCase().includes("todas"))) ||
     (currentUser?.sede || "").toLowerCase().includes("todas");
 
   const defaultP = DEFAULT_PERMISSIONS[userItem.rol as keyof typeof DEFAULT_PERMISSIONS] || {};
@@ -765,6 +874,90 @@ function UserRow({ userItem, sedesList }: { userItem: any; sedesList: any[] }) {
   const [editOpen, setEditOpen] = useState(false);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
+
+  // Estados para Modal de Programación de Reportes Automáticos (Requisito 5:00 a.m. por defecto)
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [savingReportModal, setSavingReportModal] = useState(false);
+  const [sendingTestReport, setSendingTestReport] = useState(false);
+
+  const [reportActivo, setReportActivo] = useState(reportConfig?.activo ?? true);
+  const [reportHoraEnvio, setReportHoraEnvio] = useState(reportConfig?.horaEnvio || "05:00");
+  const [reportFrecuencia, setReportFrecuencia] = useState(reportConfig?.frecuencia || "Diario");
+  const [reportDiaSemana, setReportDiaSemana] = useState(reportConfig?.diaSemana || 1);
+  const [reportDiaMes, setReportDiaMes] = useState(reportConfig?.diaMes || 1);
+  const [reportIncluirKpis, setReportIncluirKpis] = useState(reportConfig?.incluirKpis !== false);
+  const [reportIncluirAlertas, setReportIncluirAlertas] = useState(reportConfig?.incluirAlertas !== false);
+  const [reportIncluirMantenimientos, setReportIncluirMantenimientos] = useState(
+    reportConfig?.incluirMantenimientos !== false,
+  );
+
+  useEffect(() => {
+    if (reportModalOpen) {
+      if (reportConfig) {
+        setReportActivo(reportConfig.activo ?? true);
+        setReportHoraEnvio(reportConfig.horaEnvio || "05:00");
+        setReportFrecuencia(reportConfig.frecuencia || "Diario");
+        setReportDiaSemana(reportConfig.diaSemana || 1);
+        setReportDiaMes(reportConfig.diaMes || 1);
+        setReportIncluirKpis(reportConfig.incluirKpis !== false);
+        setReportIncluirAlertas(reportConfig.incluirAlertas !== false);
+        setReportIncluirMantenimientos(reportConfig.incluirMantenimientos !== false);
+      } else {
+        setReportActivo(true);
+        setReportHoraEnvio("05:00");
+        setReportFrecuencia("Diario");
+        setReportDiaSemana(1);
+        setReportDiaMes(1);
+        setReportIncluirKpis(true);
+        setReportIncluirAlertas(true);
+        setReportIncluirMantenimientos(true);
+      }
+    }
+  }, [reportModalOpen, reportConfig]);
+
+  const handleSaveReportConfig = async () => {
+    setSavingReportModal(true);
+    try {
+      const payload = {
+        id: reportConfig?.id,
+        usuarioId: userItem.id,
+        activo: reportActivo,
+        horaEnvio: reportHoraEnvio || "05:00",
+        frecuencia: reportFrecuencia || "Diario",
+        diaSemana: reportDiaSemana,
+        diaMes: reportDiaMes,
+        incluirKpis: reportIncluirKpis,
+        incluirAlertas: reportIncluirAlertas,
+        incluirMantenimientos: reportIncluirMantenimientos,
+      };
+
+      await fetchApi("/alertas/reportes-config", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
+      toast.success(`Programación de reporte guardada para ${userItem.nombre}`);
+      setReportModalOpen(false);
+      onReloadReports();
+    } catch (err: any) {
+      toast.error(err.message || "Error al guardar la programación");
+    } finally {
+      setSavingReportModal(false);
+    }
+  };
+
+  const handleSendTestReport = async () => {
+    setSendingTestReport(true);
+    try {
+      await fetchApi(`/alertas/reportes-config/trigger/${userItem.id}`, { method: "POST" });
+      toast.success(`Reporte de prueba enviado exitosamente a ${userItem.email || userItem.nombre}`);
+      onReloadReports();
+    } catch (err: any) {
+      toast.error(err.message || "Error al enviar reporte de prueba");
+    } finally {
+      setSendingTestReport(false);
+    }
+  };
 
   const [nombre, setNombre] = useState(userItem.nombre);
 
@@ -953,7 +1146,13 @@ function UserRow({ userItem, sedesList }: { userItem: any; sedesList: any[] }) {
           )}
         </TableCell>
 
-        <TableCell>{db.maintenance.filter((m) => m.tecnicoId === userItem.id).length}</TableCell>
+        <TableCell>
+          {
+            db.maintenance.filter(
+              (m) => m.biomedicoId === userItem.id || m.tecnicoId === userItem.id,
+            ).length
+          }
+        </TableCell>
 
         <TableCell>
           <Badge
@@ -978,7 +1177,7 @@ function UserRow({ userItem, sedesList }: { userItem: any; sedesList: any[] }) {
 
                   size="icon"
 
-                  disabled={isSuperAdmin && currentUser?.email !== "admin@bioasset.pe"}
+                  disabled={isSuperAdmin && !isGlobalAdmin}
                 >
                   <MoreHorizontal className="size-4" />
                 </Button>
@@ -987,6 +1186,10 @@ function UserRow({ userItem, sedesList }: { userItem: any; sedesList: any[] }) {
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={() => setEditOpen(true)}>
                   <Pencil className="mr-2 size-4" /> Editar
+                </DropdownMenuItem>
+
+                <DropdownMenuItem onClick={() => setReportModalOpen(true)}>
+                  <CalendarClock className="mr-2 size-4 text-amber-500" /> Programación de reporte
                 </DropdownMenuItem>
 
                 <DropdownMenuItem
@@ -1389,6 +1592,230 @@ function UserRow({ userItem, sedesList }: { userItem: any; sedesList: any[] }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* MODAL: Programación de Reportes Automáticos por Usuario (Estructura idéntica a Editar Usuario) */}
+      <Dialog open={reportModalOpen} onOpenChange={setReportModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Editar programación de reporte</DialogTitle>
+            <DialogDescription>
+              Modifique los parámetros y horario de reporte automático para {userItem.nombre}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-4 py-4 overflow-y-auto max-h-[65vh] px-1">
+            {/* Nombre completo */}
+            <div className="grid gap-2">
+              <Label htmlFor={`report-nombre-${userItem.id}`}>Nombre completo</Label>
+              <Input
+                id={`report-nombre-${userItem.id}`}
+                value={userItem.nombre}
+                disabled
+                className="bg-muted text-foreground cursor-not-allowed"
+              />
+            </div>
+
+            {/* Correo electrónico con botón de envío de prueba */}
+            <div className="grid gap-2">
+              <Label htmlFor={`report-email-${userItem.id}`}>Correo electrónico de destino</Label>
+              <div className="flex gap-2">
+                <Input
+                  id={`report-email-${userItem.id}`}
+                  type="email"
+                  value={userItem.email}
+                  disabled
+                  className="bg-muted text-foreground cursor-not-allowed"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleSendTestReport}
+                  disabled={sendingTestReport}
+                  className="shrink-0 text-primary border-primary/30 hover:bg-primary/10 gap-1.5"
+                  title="Enviar reporte de prueba ahora a este correo"
+                >
+                  <Send className="size-3.5" />
+                  {sendingTestReport ? "Enviando..." : "Enviar prueba"}
+                </Button>
+              </div>
+            </div>
+
+            {/* Rol y Sede Autorizada */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-2">
+                <Label>Rol</Label>
+                <Input
+                  value={
+                    userItem.rol === "admin"
+                      ? "Administrador"
+                      : userItem.rol === "biomedico"
+                      ? "Biomédico"
+                      : userItem.rol?.charAt(0).toUpperCase() + userItem.rol?.slice(1)
+                  }
+                  disabled
+                  className="bg-muted text-foreground capitalize cursor-not-allowed"
+                />
+              </div>
+
+              <div className="grid gap-2">
+                <Label>Sede Principal</Label>
+                <Input
+                  value={
+                    userItem.sede?.toLowerCase().includes("todas")
+                      ? "Todas las sedes (Global)"
+                      : userItem.sede || "Todas las sedes"
+                  }
+                  disabled
+                  className="bg-muted text-foreground cursor-not-allowed"
+                />
+              </div>
+            </div>
+
+            {/* Hora de envío y Frecuencia */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-2">
+                <Label htmlFor={`hora-${userItem.id}`}>Hora de envío (Perú / UTC-5)</Label>
+                <Input
+                  id={`hora-${userItem.id}`}
+                  type="time"
+                  value={reportHoraEnvio}
+                  onChange={(e) => setReportHoraEnvio(e.target.value)}
+                  className="font-mono"
+                  required
+                />
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor={`frecuencia-${userItem.id}`}>Frecuencia de envío</Label>
+                <Select value={reportFrecuencia} onValueChange={setReportFrecuencia}>
+                  <SelectTrigger id={`frecuencia-${userItem.id}`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Diario">Todos los días (Diario)</SelectItem>
+                    <SelectItem value="Laborables">Lunes a Viernes (Días laborables)</SelectItem>
+                    <SelectItem value="Semanal">Semanal</SelectItem>
+                    <SelectItem value="Mensual">Mensual</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* Selector condicional para frecuencia Semanal */}
+            {reportFrecuencia === "Semanal" && (
+              <div className="grid gap-2">
+                <Label htmlFor={`diasemana-${userItem.id}`}>Día de la semana</Label>
+                <Select
+                  value={String(reportDiaSemana)}
+                  onValueChange={(val) => setReportDiaSemana(parseInt(val, 10))}
+                >
+                  <SelectTrigger id={`diasemana-${userItem.id}`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(DIAS_SEMANA).map(([num, name]) => (
+                      <SelectItem key={num} value={num}>
+                        Cada {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {/* Selector condicional para frecuencia Mensual */}
+            {reportFrecuencia === "Mensual" && (
+              <div className="grid gap-2">
+                <Label htmlFor={`diames-${userItem.id}`}>Día del mes (1 al 31)</Label>
+                <Input
+                  id={`diames-${userItem.id}`}
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={reportDiaMes}
+                  onChange={(e) =>
+                    setReportDiaMes(Math.max(1, Math.min(31, parseInt(e.target.value || "1", 10))))
+                  }
+                />
+              </div>
+            )}
+
+            {/* Sección: Contenido Incluido en el Reporte */}
+            <div className="grid gap-2 p-3 bg-muted rounded-md">
+              <div className="flex items-center justify-between">
+                <Label className="font-semibold text-sm">Contenido Incluido en el Reporte</Label>
+                <span className="text-xs text-muted-foreground">Filtro de secciones</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-1">
+                <label
+                  className="flex items-center gap-2 p-2 bg-background rounded border cursor-pointer hover:bg-accent/40 text-xs transition-colors"
+                  onClick={() => setReportIncluirKpis(!reportIncluirKpis)}
+                >
+                  <Checkbox
+                    checked={reportIncluirKpis}
+                    onCheckedChange={(c) => setReportIncluirKpis(Boolean(c))}
+                  />
+                  <span className="font-medium text-foreground">Resumen y KPIs</span>
+                </label>
+
+                <label
+                  className="flex items-center gap-2 p-2 bg-background rounded border cursor-pointer hover:bg-accent/40 text-xs transition-colors"
+                  onClick={() => setReportIncluirAlertas(!reportIncluirAlertas)}
+                >
+                  <Checkbox
+                    checked={reportIncluirAlertas}
+                    onCheckedChange={(c) => setReportIncluirAlertas(Boolean(c))}
+                  />
+                  <span className="font-medium text-foreground">Alertas Activas</span>
+                </label>
+
+                <label
+                  className="flex items-center gap-2 p-2 bg-background rounded border cursor-pointer hover:bg-accent/40 text-xs transition-colors"
+                  onClick={() => setReportIncluirMantenimientos(!reportIncluirMantenimientos)}
+                >
+                  <Checkbox
+                    checked={reportIncluirMantenimientos}
+                    onCheckedChange={(c) => setReportIncluirMantenimientos(Boolean(c))}
+                  />
+                  <span className="font-medium text-foreground">Mantenimientos</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Sección: Envío Automático Activo */}
+            <div className="flex items-center justify-between p-3 bg-muted rounded-md">
+              <div className="space-y-0.5">
+                <Label className="font-semibold text-sm">Habilitar Envío Automático</Label>
+                <p className="text-xs text-muted-foreground">
+                  {reportActivo
+                    ? `Se despachará a las ${formatHora(reportHoraEnvio)} según la periodicidad configurada.`
+                    : "Desactivado: no se despacharán correos automáticos para este usuario."}
+                </p>
+              </div>
+              <Switch checked={reportActivo} onCheckedChange={setReportActivo} />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setReportModalOpen(false)}
+              disabled={savingReportModal}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={handleSaveReportConfig}
+              disabled={savingReportModal || !reportHoraEnvio}
+            >
+              {savingReportModal ? "Guardando..." : "Guardar cambios"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

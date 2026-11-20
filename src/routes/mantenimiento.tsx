@@ -400,7 +400,222 @@ function MantenimientoPage() {
       {/* Tabla de Mantenimientos */}
       <Card className="shadow-[var(--shadow-card)] mt-4 overflow-hidden">
         <CardContent className="p-0">
-          <Table className="min-w-[900px]">
+          {/* Vista Mobile: Tarjetas Resumen (md:hidden) */}
+          <div className="md:hidden divide-y divide-border">
+            {filteredRows.length === 0 ? (
+              <div className="py-12 text-center text-muted-foreground p-4">
+                <div className="flex flex-col items-center justify-center gap-2">
+                  <Activity className="size-8 text-muted-foreground/40" />
+                  <p className="text-sm font-medium">No se encontraron mantenimientos con los filtros aplicados.</p>
+                  {hasFilters && (
+                    <Button variant="outline" size="sm" onClick={resetFilters} className="mt-2 text-xs">
+                      <X className="mr-1.5 size-3.5" /> Limpiar filtros
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              pagedRows.map((m) => {
+                const e = db.equipment.find((x) => x.id === m.equipoId);
+                const completado = isCompletado(m.resultado);
+                const enProgreso = isEnProgreso(m.resultado);
+                const days = getDaysUntilNext(m.proximaFecha);
+                const isOverdue = days !== null && days < 0 && !completado;
+
+                let borderLeftClass = "border-l-4 border-l-transparent";
+                if (isOverdue) borderLeftClass = "border-l-4 border-l-rose-500";
+                else if (enProgreso) borderLeftClass = "border-l-4 border-l-primary";
+
+                let fotos: string[] = [];
+                try {
+                  const parsed = JSON.parse(m.observaciones || "");
+                  if (parsed && Array.isArray(parsed.fotos)) {
+                    fotos = parsed.fotos.filter((f: any) => typeof f === "string" && f.length > 0);
+                  }
+                } catch (err) {
+                  console.debug("mantenimiento mobile: Error al parsear fotos en observaciones", err);
+                }
+                if (
+                  fotos.length === 0 &&
+                  m.archivoBase64 &&
+                  !m.archivoBase64.endsWith(".pdf") &&
+                  !m.archivoBase64.includes("application/pdf")
+                ) {
+                  fotos = [m.archivoBase64];
+                }
+                const hasPdf =
+                  m.archivoBase64 &&
+                  (m.archivoBase64.endsWith(".pdf") || m.archivoBase64.includes("application/pdf"));
+
+                return (
+                  <div
+                    key={m.id}
+                    className={cn(
+                      "p-4 space-y-3 transition-colors",
+                      borderLeftClass,
+                      completado ? "bg-muted/10 opacity-85" : enProgreso ? "bg-primary/[0.03]" : ""
+                    )}
+                  >
+                    {/* Header: Equipo y Estado */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        {e && e.id ? (
+                          <Link
+                            to="/equipos/$id"
+                            params={{ id: encryptUrlParam(e.id) }}
+                            className="font-bold text-sm text-amber-600 dark:text-amber-400 hover:underline"
+                          >
+                            {e.codigo}
+                          </Link>
+                        ) : (
+                          <span className="font-semibold text-sm text-muted-foreground">
+                            {e?.codigo || m.equipoId?.substring(0, 8) || "N/A"}
+                          </span>
+                        )}
+                        <p className="text-xs text-muted-foreground truncate">{e?.nombre || ""}</p>
+                      </div>
+
+                      <div>
+                        {completado ? (
+                          <Badge
+                            variant="outline"
+                            className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 font-semibold gap-1 text-[11px] whitespace-nowrap"
+                          >
+                            <CheckCircle2 className="size-3 shrink-0" />
+                            {m.resultado || "Completado"}
+                          </Badge>
+                        ) : enProgreso ? (
+                          <Badge
+                            variant="outline"
+                            className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 font-semibold gap-1 text-[11px] whitespace-nowrap"
+                          >
+                            <Clock className="size-3 shrink-0" />
+                            {m.resultado || "En progreso"}
+                          </Badge>
+                        ) : m.resultado === "De baja" ? (
+                          <Badge
+                            variant="outline"
+                            className="bg-destructive/15 text-destructive border-destructive/30 font-semibold gap-1 text-[11px] whitespace-nowrap"
+                          >
+                            <AlertTriangle className="size-3 shrink-0" />
+                            De baja
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="font-semibold text-[11px] whitespace-nowrap">
+                            {m.resultado}
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Metadata: Tipo, Fecha y Técnico */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <Badge variant={m.tipo === "Correctivo" ? "destructive" : "secondary"} className="text-[10px] h-5">
+                        {m.tipo}
+                      </Badge>
+                      {m.incidenciaId && (
+                        <Link to="/incidencias">
+                          <Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400 border-amber-500/30 hover:underline h-5">
+                            Incidencia vinculada
+                          </Badge>
+                        </Link>
+                      )}
+                      <span className="text-muted-foreground text-[11px]">
+                        {formatDateTime(m.fecha)}
+                      </span>
+                      <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground ml-auto">
+                        <User className="size-3 text-primary shrink-0" />
+                        <span className="truncate max-w-[120px] font-medium text-foreground">{userName(m.biomedicoId)}</span>
+                      </div>
+                    </div>
+
+                    {/* Descripción y Evidencias */}
+                    <div className="space-y-1.5 text-xs">
+                      <p className="text-muted-foreground font-medium leading-snug line-clamp-2">
+                        {m.descripcion}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {fotos.length > 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <div className="flex -space-x-1.5 overflow-hidden">
+                              {fotos.slice(0, 3).map((f, i) => (
+                                <button
+                                  type="button"
+                                  key={i}
+                                  onClick={() => setPreviewFoto(f)}
+                                  title={`Ver foto de evidencia #${i + 1}`}
+                                  className="inline-block size-6 rounded-full ring-2 ring-background overflow-hidden hover:scale-110 transition-transform shadow-xs cursor-pointer"
+                                >
+                                  <img src={f} alt="Evidencia" className="size-full object-cover" />
+                                </button>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewFoto(fotos[0] || null)}
+                              className="text-[11px] font-medium text-primary hover:underline flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <Camera className="size-3" />
+                              {fotos.length} {fotos.length === 1 ? "foto" : "fotos"}
+                            </button>
+                          </div>
+                        )}
+                        {hasPdf && (
+                          <a
+                            href={m.archivoBase64}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[11px] font-medium text-primary hover:underline inline-flex items-center gap-1 bg-primary/10 px-2 py-0.5 rounded"
+                          >
+                            <FileText className="size-3" /> Ver PDF
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Footer: Próximo Vencimiento y Botón Acción */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/40">
+                      <div>
+                        {m.proximaFecha ? (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="inline-flex items-center gap-1 text-[11px] bg-muted/40 border border-border px-1.5 py-0.5 rounded font-medium text-foreground">
+                              <Calendar className="size-3 text-muted-foreground shrink-0" />
+                              <span>{formatDate(m.proximaFecha)}</span>
+                            </div>
+                            <DueBadge
+                              days={daysUntil(m.proximaFecha)}
+                              status={m.resultado === "De baja" ? "De baja" : (m.resultado === "En progreso" ? "En mantenimiento" : undefined)}
+                            />
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground italic">No programado</span>
+                        )}
+                      </div>
+
+                      {canEdit("mantenimiento") && (
+                        <MaintenanceDialog
+                          maintenance={m}
+                          trigger={
+                            <Button
+                              size="sm"
+                              variant={enProgreso ? "default" : "outline"}
+                              className="text-xs font-semibold h-7 px-2.5 shadow-xs"
+                            >
+                              {enProgreso ? "Completar" : "Editar"}
+                            </Button>
+                          }
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Vista Desktop / Tablet: Tabla Completa (hidden md:block) */}
+          <div className="hidden md:block overflow-x-auto">
+            <Table className="min-w-[900px]">
             <TableHeader>
               <TableRow className="bg-muted/30">
                 <TableHead className="w-[140px]">Fecha registro</TableHead>
@@ -497,7 +712,9 @@ function MantenimientoPage() {
                             if (parsed && Array.isArray(parsed.fotos)) {
                               fotos = parsed.fotos.filter((f: any) => typeof f === "string" && f.length > 0);
                             }
-                          } catch {}
+                          } catch (err) {
+                            console.debug("mantenimiento: Error al parsear fotos en observaciones", err);
+                          }
 
                           if (
                             fotos.length === 0 &&
@@ -567,7 +784,7 @@ function MantenimientoPage() {
                       ) : enProgreso ? (
                         <Badge
                           variant="outline"
-                          className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 font-semibold gap-1 text-xs whitespace-nowrap animate-pulse"
+                          className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 font-semibold gap-1 text-xs whitespace-nowrap"
                         >
                           <Clock className="size-3 shrink-0" />
                           {m.resultado || "En progreso"}
@@ -641,6 +858,7 @@ function MantenimientoPage() {
               )}
             </TableBody>
           </Table>
+          </div>
 
           {/* Barra de Paginación (Máximo 10 registros por página) */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3.5 border-t bg-card/60">

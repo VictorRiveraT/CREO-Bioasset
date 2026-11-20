@@ -21,8 +21,9 @@ import type {
   ModulePermissions,
   Role,
   OpcionCatalogo,
+  ClaseActivoUPSS,
 } from "./types";
-import { CATEGORIES, EQUIPMENT_STATUSES } from "./types";
+
 
 import { fetchApi } from "./apiClient";
 
@@ -30,162 +31,181 @@ import { toast } from "sonner";
 
 const TOKEN_KEY = "bioasset.token";
 
-const DEFAULT_CATEGORIAS = [
-  "Diagnóstico por imagen",
-  "Monitoreo",
-  "Soporte vital",
-  "Terapia",
-  "Laboratorio",
-  "Odontología",
-  "Rehabilitación",
-  "Tecnológico / TI",
-];
+export function deriveClasePrefix(nombre: string): string {
+  if (!nombre) return "ACT";
+  const parenMatch = nombre.match(/\(([^)]+)\)/);
+  if (parenMatch && parenMatch[1] && parenMatch[1].trim().length >= 2) {
+    return parenMatch[1].trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  }
+  const clean = nombre.trim().toLowerCase();
+  if (clean.includes("bioméd") || clean.includes("biomed")) return "BM";
+  if (clean.includes("tecnol") || clean.includes("comput") || clean.includes("ti")) return "TI";
+  if (clean.includes("mobil") || clean.includes("mueble")) return "MO";
+  if (clean.includes("instrument")) return "IN";
 
-const DEFAULT_ESTADOS_EQUIPO = [
-  "Operativo",
-  "En mantenimiento",
-  "Fuera de servicio",
-  "De baja",
-];
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    const letters = words.map((w) => w[0]?.toUpperCase()).join("");
+    return letters.slice(0, 4);
+  }
+  if (words[0]) {
+    return words[0].slice(0, 3).toUpperCase();
+  }
+  return "ACT";
+}
 
-const DEFAULT_MOTIVOS_TRASLADO = [
-  "Mantenimiento preventivo",
-  "Mantenimiento correctivo",
-  "Calibración",
-  "Préstamo inter-áreas",
-  "Reubicación permanente",
-  "Baja temporal",
-  "Actualización tecnológica",
-  "Evaluación técnica",
-];
+export const deriveUpssPrefix = deriveClasePrefix;
 
-const DEFAULT_TIPOS_MANTENIMIENTO = [
-  "Preventivo",
-  "Correctivo",
-  "Calibración",
-  "Predictivo",
-  "Instalación / Puesta en marcha",
-];
+export function parseClaseActivoMeta(valor: string, rawDescripcion?: string): { prefijo: string; descripcion: string } {
+  if (!rawDescripcion) {
+    return { prefijo: deriveClasePrefix(valor), descripcion: "" };
+  }
+  const match = rawDescripcion.match(/^\[([A-Z0-9_-]{2,8})\]\s*(.*)$/i);
+  if (match && match[1]) {
+    return {
+      prefijo: match[1].toUpperCase(),
+      descripcion: (match[2] || "").trim(),
+    };
+  }
+  return {
+    prefijo: deriveClasePrefix(valor),
+    descripcion: rawDescripcion.trim(),
+  };
+}
 
-const DEFAULT_RESULTADOS_MANTENIMIENTO = [
-  "Completado / Operativo",
-  "Pendiente de repuestos",
-  "Requiere evaluación adicional",
-  "No superó pruebas / Fuera de servicio",
-];
+export function formatClaseActivoDescripcion(prefijo: string, descripcion: string): string {
+  const p = (prefijo || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  const d = (descripcion || "").trim();
+  if (!p) return d;
+  return `[${p}] ${d}`.trim();
+}
 
-export const DEFAULT_FALLAS_FRECUENTES = [
-  { valor: "Falla de encendido / No inicia", categoria: "Todas", marca: "Todas", modelo: "Todos", descripcion: "Alimentación eléctrica / Batería" },
-  { valor: "Falla en sensor SpO2 / Cables ECG", categoria: "Monitoreo", marca: "Todas", modelo: "Todos", descripcion: "Monitoreo" },
-  { valor: "Fuga de aire / presión en manguera NIBP", categoria: "Monitoreo", marca: "Todas", modelo: "Todos", descripcion: "Monitoreo / Neumática" },
-  { valor: "Descalibración o lectura errónea", categoria: "Laboratorio", marca: "Todas", modelo: "Todos", descripcion: "Sensores / Calibración" },
-  { valor: "Batería degradada / no retiene carga", categoria: "Soporte vital", marca: "Todas", modelo: "Todos", descripcion: "Batería / Fuente" },
-  { valor: "Pantalla táctil o perilla no responde", categoria: "Monitoreo", marca: "Philips", modelo: "IntelliVue MX400", descripcion: "Interfaz / Pantalla" },
-  { valor: "Alarma persistente sin causa aparente", categoria: "Todas", marca: "Todas", modelo: "Todos", descripcion: "Sistema / Software" },
-  { valor: "Falla en mecanismo de infusión / motor", categoria: "Soporte vital", marca: "B. Braun", modelo: "Infusomat Space", descripcion: "Soporte vital" },
-  { valor: "Fallo de palas / descarga de desfibrilador", categoria: "Reanimación", marca: "Mindray", modelo: "BeneHeart D3", descripcion: "Reanimación" },
-  { valor: "Problema de conexión / red / impresión", categoria: "Tecnológico / TI", marca: "Todas", modelo: "Todos", descripcion: "Tecnológico / TI" },
-];
+export function resolveEquipmentClase(
+  e: Partial<Equipment>,
+  catalog: ClaseActivoUPSS[],
+): ClaseActivoUPSS {
+  const list = catalog || [];
+  const val = (e.claseActivo || "").trim().toLowerCase();
+
+  if (val) {
+    const found = list.find(
+      (c) =>
+        c.valor.trim().toLowerCase() === val ||
+        c.prefijo.trim().toLowerCase() === val ||
+        (val === "biomedico" && c.valor.toLowerCase().includes("biomédico")) ||
+        (val === "tecnologico" && c.valor.toLowerCase().includes("tecnológico")) ||
+        (val === "mobiliario" && c.valor.toLowerCase().includes("mobiliario")) ||
+        (val === "instrumental" && c.valor.toLowerCase().includes("instrumental")),
+    );
+    if (found) return found;
+  }
+
+  const cod = (e.codigo || "").trim().toUpperCase();
+  if (cod.startsWith("TI-")) {
+    const ti = list.find((c) => c.prefijo === "TI" || c.valor.toLowerCase().includes("tecnológico"));
+    if (ti) return ti;
+  }
+  if (cod.startsWith("MO-") || cod.startsWith("MB-")) {
+    const mo = list.find((c) => c.prefijo === "MO" || c.valor.toLowerCase().includes("mobiliario"));
+    if (mo) return mo;
+  }
+  if (cod.startsWith("IN-") || cod.startsWith("IQ-")) {
+    const ins = list.find((c) => c.prefijo === "IN" || c.valor.toLowerCase().includes("instrumental"));
+    if (ins) return ins;
+  }
+
+  const cat = (e.categoria || "").toLowerCase();
+  if (cat.includes("tecnológico") || cat.includes("tecnologico") || cat.includes("ti")) {
+    const ti = list.find((c) => c.prefijo === "TI" || c.valor.toLowerCase().includes("tecnológico"));
+    if (ti) return ti;
+  }
+  if (cat.includes("mobiliario")) {
+    const mo = list.find((c) => c.prefijo === "MO" || c.valor.toLowerCase().includes("mobiliario"));
+    if (mo) return mo;
+  }
+  if (cat.includes("instrumental")) {
+    const ins = list.find((c) => c.prefijo === "IN" || c.valor.toLowerCase().includes("instrumental"));
+    if (ins) return ins;
+  }
+
+  const bm = list.find((c) => c.prefijo === "BM" || c.valor.toLowerCase().includes("biomédico"));
+  return (
+    bm ||
+    list[0] || {
+      valor: e.claseActivo || "Equipo Biomédico",
+      prefijo: deriveClasePrefix(e.claseActivo || "BM"),
+      descripcion: "",
+      sede: "Todas",
+      orden: 1,
+      activo: true,
+    }
+  );
+}
 
 export const DEFAULT_PERMISSIONS: Record<Role, UserPermissions> = {
   admin: {
     inventario: { view: true, edit: true },
-
     movimientos: { view: true, edit: true },
-
     mantenimiento: { view: true, edit: true },
-
     ubicaciones: { view: true, edit: true },
-
     incidencias: { view: true, edit: true },
-
     alertas: { view: true, edit: true },
-
     reportes: { view: true, edit: true },
-
     usuarios: { view: true, edit: true },
-
     configuracion: { view: true, edit: true },
+    controles: { view: true, edit: true },
   },
 
   biomedico: {
     inventario: { view: true, edit: true },
-
     movimientos: { view: true, edit: true },
-
     mantenimiento: { view: true, edit: true },
-
     ubicaciones: { view: true, edit: false },
-
     incidencias: { view: true, edit: true },
-
     alertas: { view: true, edit: true },
-
     reportes: { view: true, edit: true },
-
     usuarios: { view: false, edit: false },
-
     configuracion: { view: false, edit: false },
+    controles: { view: true, edit: true },
   },
 
   asistencial: {
     inventario: { view: true, edit: false },
-
     movimientos: { view: false, edit: false },
-
     mantenimiento: { view: false, edit: false },
-
     ubicaciones: { view: false, edit: false },
-
     incidencias: { view: true, edit: true },
-
     alertas: { view: false, edit: false },
-
     reportes: { view: false, edit: false },
-
     usuarios: { view: false, edit: false },
-
     configuracion: { view: false, edit: false },
+    controles: { view: false, edit: false },
   },
 
   auditor: {
     inventario: { view: true, edit: false },
-
     movimientos: { view: true, edit: false },
-
     mantenimiento: { view: true, edit: false },
-
     ubicaciones: { view: true, edit: false },
-
     incidencias: { view: true, edit: false },
-
     alertas: { view: true, edit: false },
-
     reportes: { view: true, edit: false },
-
     usuarios: { view: true, edit: false },
-
     configuracion: { view: true, edit: false },
+    controles: { view: true, edit: false },
   },
 
   estudiante: {
     inventario: { view: true, edit: false },
-
     movimientos: { view: true, edit: false },
-
     mantenimiento: { view: true, edit: false },
-
     ubicaciones: { view: true, edit: false },
-
     incidencias: { view: true, edit: false },
-
     alertas: { view: false, edit: false },
-
     reportes: { view: false, edit: false },
-
     usuarios: { view: false, edit: false },
-
     configuracion: { view: false, edit: false },
+    controles: { view: false, edit: false },
   },
 };
 
@@ -218,8 +238,8 @@ export function parseUserPermisos(u: any): UserPermissions {
         merged[mod] = { view: raw[mod], edit: raw[mod] };
       } else if (typeof raw[mod] === "object" && raw[mod] !== null) {
         merged[mod] = {
-          view: raw[mod].view ?? defaultForRole[mod].view,
-          edit: raw[mod].edit ?? defaultForRole[mod].edit,
+          view: raw[mod].view ?? defaultForRole[mod]?.view ?? false,
+          edit: raw[mod].edit ?? defaultForRole[mod]?.edit ?? false,
         };
       }
     }
@@ -316,6 +336,16 @@ interface Ctx {
   tiposMantenimiento: string[];
 
   resultadosMantenimiento: string[];
+
+  clasesActivo: ClaseActivoUPSS[];
+
+  isGlobalSedeUser: boolean;
+
+  authorizedSedes: string[];
+
+  matchesUserSede: (sedeName?: string) => boolean;
+
+  resolveEquipmentClase: (e: Partial<Equipment>) => ClaseActivoUPSS;
 
   fallasFrecuentes: { id?: string; valor: string; categoria?: string; marca?: string; modelo?: string; descripcion?: string; detalle?: string }[];
 }
@@ -502,6 +532,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
           ubicacionId: e.ubicacion_id || e.ubicacionId,
           fechaAdquisicion: e.fecha_adquisicion || e.fechaAdquisicion,
           proximoMantenimiento: e.proximo_mantenimiento || e.proximoMantenimiento,
+          claseActivo: e.claseActivo || e.clase_activo,
           activo: e.activo !== false && e.activo !== 0,
         })),
         movements: rawMovs.map((m: any) => ({
@@ -629,18 +660,75 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const userSedeRaw = (user?.sede || "").trim();
+  const isGlobalSedeUser =
+    ((user?.rol || "").toLowerCase() === "admin" &&
+      (!userSedeRaw || userSedeRaw.toLowerCase().includes("todas"))) ||
+    userSedeRaw.toLowerCase() === "todas" ||
+    userSedeRaw.toLowerCase() === "todas las sedes" ||
+    userSedeRaw.toLowerCase().includes("todas");
+
+  const authorizedSedes = useMemo(() => {
+    if (!user) return [];
+    if (isGlobalSedeUser) return ["Todas"];
+
+    let primarySede = userSedeRaw;
+    if (primarySede.toLowerCase() === "surco") {
+      primarySede = "Santiago de Surco";
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    let accesosExtra: { sede: string; hasta: string }[] = [];
+    try {
+      if (user.sedeTemporal && user.sedeTemporal.startsWith("[")) {
+        accesosExtra = JSON.parse(user.sedeTemporal).filter((x: any) => {
+          if (!x || !x.sede || x.sede === "Ninguna") return false;
+          if (!x.hasta) return true;
+          return new Date(x.hasta) >= today;
+        });
+      } else if (
+        user.sedeTemporal &&
+        user.sedeTemporal !== "Ninguna" &&
+        user.sedeTemporal !== "[]"
+      ) {
+        if (!user.sedeTemporalHasta || new Date(user.sedeTemporalHasta) >= today) {
+          accesosExtra = [{ sede: user.sedeTemporal, hasta: user.sedeTemporalHasta || "" }];
+        }
+      }
+    } catch (err) {
+      console.debug("store: Error al procesar sedeTemporal en authorizedSedes", err);
+    }
+
+    if (accesosExtra.some((x) => x.sede.toLowerCase().includes("todas"))) return ["Todas"];
+
+    return [primarySede, ...accesosExtra.map((x) => x.sede)].filter(Boolean);
+  }, [user, isGlobalSedeUser, userSedeRaw]);
+
+  const matchesUserSede = useCallback((sedeName?: string) => {
+    if (isGlobalSedeUser) return true;
+    if (!sedeName || sedeName === "Todas") return true;
+    const target = sedeName.trim().toLowerCase();
+    const normalizedTarget = target === "surco" ? "santiago de surco" : target;
+
+    return authorizedSedes.some((auth) => {
+      const normalizedAuth = auth.trim().toLowerCase() === "surco" ? "santiago de surco" : auth.trim().toLowerCase();
+      return (
+        normalizedTarget === normalizedAuth ||
+        normalizedTarget.includes(normalizedAuth) ||
+        normalizedAuth.includes(normalizedTarget)
+      );
+    });
+  }, [isGlobalSedeUser, authorizedSedes]);
+
   const filteredDb = useMemo(() => {
     if (!user) return db;
 
-    const userSedeRaw = (user.sede || "").trim();
     // Acceso global irrestricto ÚNICAMENTE si:
-    // 1. Es el superadministrador principal 'admin@bioasset.pe'
+    // 1. Es rol admin con sede 'Todas' o sin restricción territorial (superadministrador global)
     // 2. O su sede principal está configurada explícitamente como 'Todas' o 'Todas las sedes'
-    const isGlobalAccess =
-      user.email === "admin@bioasset.pe" ||
-      userSedeRaw.toLowerCase() === "todas" ||
-      userSedeRaw.toLowerCase() === "todas las sedes" ||
-      userSedeRaw.toLowerCase().includes("todas");
+    const isGlobalAccess = isGlobalSedeUser;
 
     if (isGlobalAccess) {
       return db;
@@ -719,7 +807,10 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
     const eqIds = new Set(eqs.map((e) => e.id));
 
     const movs = db.movements.filter(
-      (m) => eqIds.has(m.equipoId) || locIds.has(m.origenId) || locIds.has(m.destinoId),
+      (m) =>
+        eqIds.has(m.equipoId) ||
+        (m.origenId ? locIds.has(m.origenId) : false) ||
+        (m.destinoId ? locIds.has(m.destinoId) : false),
     );
 
     const maints = db.maintenance.filter((m) => eqIds.has(m.equipoId));
@@ -736,9 +827,15 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
         } else if (u.sedeTemporal && u.sedeTemporal !== "Ninguna" && u.sedeTemporal !== "[]") {
           return matchesAuthorizedSede(u.sedeTemporal);
         }
-      } catch {}
+      } catch (err) {
+        console.debug("store: Error al filtrar usuario por sedeTemporal", err);
+      }
       return false;
     });
+
+    const matchedOpciones = (db.opcionesCatalogo || []).filter(
+      (o) => !o.sede || o.sede === "Todas" || matchesAuthorizedSede(o.sede),
+    );
 
     return {
       ...db,
@@ -749,8 +846,28 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
       incidents: incs,
       alertas: alts,
       users,
+      opcionesCatalogo: matchedOpciones,
     };
   }, [db, user]);
+
+  const memoizedClasesActivo = useMemo(() => {
+    const list = (filteredDb.opcionesCatalogo || [])
+      .filter((o) => o.tipo?.toLowerCase() === "clase_activo" && o.activo)
+      .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor))
+      .map((o) => {
+        const meta = parseClaseActivoMeta(o.valor, o.descripcion);
+        return {
+          id: o.id,
+          valor: o.valor,
+          prefijo: meta.prefijo,
+          descripcion: meta.descripcion,
+          sede: o.sede || "Todas",
+          orden: o.orden ?? 0,
+          activo: o.activo ?? true,
+        };
+      });
+    return list;
+  }, [filteredDb.opcionesCatalogo]);
 
   const value: Ctx = {
     ready,
@@ -768,6 +885,16 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
     login,
 
     logout,
+
+    isGlobalSedeUser,
+
+    authorizedSedes,
+
+    matchesUserSede,
+
+    resolveEquipmentClase: (e) => resolveEquipmentClase(e, memoizedClasesActivo),
+
+    clasesActivo: memoizedClasesActivo,
 
     isAdmin: (user?.rol || "").toLowerCase() === "admin" || (user?.rol || "").toLowerCase() === "administrador",
 
@@ -812,6 +939,8 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
         proximoMantenimiento: e.proximoMantenimiento,
 
         criticidad: (e as any).criticidad,
+
+        claseActivo: e.claseActivo,
       };
 
       const res = await fetchApi("/inventario/activos", {
@@ -1057,7 +1186,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
 
     updateAlerta: async (id, a) => {
       await fetchApi(`/alertas/alertas/${id}`, {
-        method: "PATCH",
+        method: "PUT",
         body: JSON.stringify(a),
       }).catch((e) => console.warn("updateAlerta API fallback:", e));
 
@@ -1144,54 +1273,48 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
     },
 
     categorias: (() => {
-      const list = (db.opcionesCatalogo || [])
-        .filter((o) => o.tipo?.toLowerCase() === "categoria_equipo" && o.activo)
-        .filter((o) => !o.sede || o.sede === "Todas" || !user?.sede || o.sede.toLowerCase() === user.sede.toLowerCase())
+      const list = (filteredDb.opcionesCatalogo || [])
+        .filter((o) => (o.tipo?.toLowerCase() === "categoria_equipo" || o.tipo?.toLowerCase() === "categoria") && o.activo)
         .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor))
         .map((o) => o.valor);
-      return list.length > 0 ? list : DEFAULT_CATEGORIAS;
+      return list;
     })(),
 
     estadosEquipo: (() => {
-      const list = (db.opcionesCatalogo || [])
+      const list = (filteredDb.opcionesCatalogo || [])
         .filter((o) => o.tipo?.toLowerCase() === "estado_equipo" && o.activo)
-        .filter((o) => !o.sede || o.sede === "Todas" || !user?.sede || o.sede.toLowerCase() === user.sede.toLowerCase())
         .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor))
         .map((o) => o.valor);
-      return list.length > 0 ? list : DEFAULT_ESTADOS_EQUIPO;
+      return list;
     })(),
 
     motivosTraslado: (() => {
-      const list = (db.opcionesCatalogo || [])
+      const list = (filteredDb.opcionesCatalogo || [])
         .filter((o) => o.tipo?.toLowerCase() === "motivo_traslado" && o.activo)
-        .filter((o) => !o.sede || o.sede === "Todas" || !user?.sede || o.sede.toLowerCase() === user.sede.toLowerCase())
         .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor))
         .map((o) => o.valor);
-      return list.length > 0 ? list : DEFAULT_MOTIVOS_TRASLADO;
+      return list;
     })(),
 
     tiposMantenimiento: (() => {
-      const list = (db.opcionesCatalogo || [])
+      const list = (filteredDb.opcionesCatalogo || [])
         .filter((o) => o.tipo?.toLowerCase() === "tipo_mantenimiento" && o.activo)
-        .filter((o) => !o.sede || o.sede === "Todas" || !user?.sede || o.sede.toLowerCase() === user.sede.toLowerCase())
         .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor))
         .map((o) => o.valor);
-      return list.length > 0 ? list : DEFAULT_TIPOS_MANTENIMIENTO;
+      return list;
     })(),
 
     resultadosMantenimiento: (() => {
-      const list = (db.opcionesCatalogo || [])
+      const list = (filteredDb.opcionesCatalogo || [])
         .filter((o) => o.tipo?.toLowerCase() === "resultado_mantenimiento" && o.activo)
-        .filter((o) => !o.sede || o.sede === "Todas" || !user?.sede || o.sede.toLowerCase() === user.sede.toLowerCase())
         .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor))
         .map((o) => o.valor);
-      return list.length > 0 ? list : DEFAULT_RESULTADOS_MANTENIMIENTO;
+      return list;
     })(),
 
     fallasFrecuentes: (() => {
-      const list = (db.opcionesCatalogo || [])
+      const list = (filteredDb.opcionesCatalogo || [])
         .filter((o) => o.tipo?.toLowerCase() === "falla_frecuente" && o.activo)
-        .filter((o) => !o.sede || o.sede === "Todas" || !user?.sede || o.sede.toLowerCase() === user.sede.toLowerCase())
         .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || (a.valor || "").localeCompare(b.valor || ""))
         .map((o) => {
           let cat = "Todas";
@@ -1206,10 +1329,12 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
               mod = p.modelo || "Todos";
               det = p.detalle || "";
             }
-          } catch {}
+          } catch (err) {
+            console.debug("store: Error al parsear descripcion de falla", err);
+          }
           return { id: o.id, valor: o.valor || "", categoria: cat, marca: mar, modelo: mod, descripcion: det, detalle: det };
         });
-      return list.length > 0 ? list : (DEFAULT_FALLAS_FRECUENTES || []);
+      return list;
     })(),
 
     equipmentById: (id) => {

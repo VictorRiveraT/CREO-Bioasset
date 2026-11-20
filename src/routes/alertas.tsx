@@ -471,7 +471,7 @@ function AlertasPage() {
               <AlertTriangle className="size-4" />
             </div>
             <CardTitle className="text-base flex items-center justify-between w-full">
-              <span>Eventos Críticos (Bus RabbitMQ)</span>
+              <span>Eventos Críticos (Telemetría de Red)</span>
               <Badge variant="secondary" className="font-semibold text-xs">
                 {criticalAlerts.length}
               </Badge>
@@ -523,7 +523,7 @@ function AlertasPage() {
 
                   <div className="flex flex-wrap items-center justify-between pt-2 border-t text-xs gap-2">
                     <span className="text-muted-foreground font-mono text-[11px]">
-                      Origen: Bus RabbitMQ · {formatDateTime(a.fechaCreacion || a.fecha || new Date().toISOString())}
+                      Origen: Telemetría / Bus Asíncrono · {formatDateTime(a.fechaCreacion || a.fecha || new Date().toISOString())}
                     </span>
                     <div className="flex items-center gap-2">
                       {canEdit("mantenimiento") && eqFound && eqFound.estado !== "De baja" && (

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Bell,
@@ -74,18 +74,21 @@ export function NotificationBell() {
   };
 
   // Helper para verificar si un equipo pertenece a la sede autorizada del usuario
-  const isEquipmentInUserSede = (eq: any) => {
+  const isEquipmentInUserSede = useCallback((eq: any) => {
     if (!user) return true;
     const userSedeRaw = (user.sede || "").trim();
     if (
-      user.email === "admin@bioasset.pe" ||
-      userSedeRaw.toLowerCase().includes("todas")
+      user.rol?.toLowerCase() === "admin" &&
+      (!userSedeRaw || userSedeRaw.toLowerCase().includes("todas"))
     ) {
+      return true;
+    }
+    if (userSedeRaw.toLowerCase().includes("todas")) {
       return true;
     }
     if (!userSedeRaw) return false;
 
-    let primarySede = userSedeRaw.toLowerCase() === "surco" ? "santiago de surco" : userSedeRaw.toLowerCase();
+    const primarySede = userSedeRaw.toLowerCase() === "surco" ? "santiago de surco" : userSedeRaw.toLowerCase();
 
     const loc = db.locations.find((l) => l.id === eq.ubicacionId);
     if (!loc || !loc.sede) return false;
@@ -114,10 +117,12 @@ export function NotificationBell() {
         if (s === "surco") s = "santiago de surco";
         return s === eqSede || s.includes(eqSede) || eqSede.includes(s);
       }
-    } catch {}
+    } catch (err) {
+      console.debug("NotificationBell: Error al parsear sedeTemporal", err);
+    }
 
     return false;
-  };
+  }, [user, db.locations]);
 
   // Construir lista dinámica filtrada estrictamente por la SEDE del usuario
   const notifications = useMemo(() => {
@@ -228,7 +233,7 @@ export function NotificationBell() {
       if (a.severidad !== "alta" && b.severidad === "alta") return 1;
       return 0;
     });
-  }, [db, readIds, user]);
+  }, [db, readIds, isEquipmentInUserSede]);
 
   const unreadCount = useMemo(() => {
     return notifications.filter((n) => !n.leido).length;
@@ -310,9 +315,7 @@ export function NotificationBell() {
           <Bell className="size-5" />
           {unreadCount > 0 && (
             <span
-              className={`absolute -top-0.5 -right-0.5 flex size-5 items-center justify-center rounded-full bg-red-600 text-[10px] font-bold text-white shadow-sm whitespace-nowrap ${
-                hasHighSeverity ? "animate-pulse" : ""
-              }`}
+              className="absolute -top-0.5 -right-0.5 flex size-5 items-center justify-center rounded-full bg-red-600 text-[10px] font-bold text-white shadow-sm whitespace-nowrap"
             >
               {unreadCount > 99 ? "99+" : unreadCount}
             </span>

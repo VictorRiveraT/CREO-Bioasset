@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState, useEffect } from "react";
 import {
   Plus,
@@ -34,13 +34,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { daysUntil, formatDate, useBio } from "@/lib/bioasset/store";
-import { CATEGORIES, EQUIPMENT_STATUSES } from "@/lib/bioasset/types";
 import { encryptUrlParam } from "@/lib/bioasset/security";
 
 export const Route = createFileRoute("/equipos/")({
-  validateSearch: (search: Record<string, unknown>) => ({
-    estado: typeof search.estado === "string" ? search.estado : undefined,
-    mantenimiento: typeof search.mantenimiento === "string" ? search.mantenimiento : undefined,
+  validateSearch: (search: Record<string, unknown>): { estado?: string; mantenimiento?: string } => ({
+    estado: typeof search["estado"] === "string" ? (search["estado"] as string) : undefined,
+    mantenimiento: typeof search["mantenimiento"] === "string" ? (search["mantenimiento"] as string) : undefined,
   }),
   head: () => ({
     meta: [
@@ -60,7 +59,8 @@ export const Route = createFileRoute("/equipos/")({
 const PAGE_SIZE = 10;
 
 function EquiposPage() {
-  const { db, canEdit, locationName, locationFullName, categorias, estadosEquipo } = useBio();
+  const navigate = useNavigate();
+  const { db, canEdit, locationName, locationFullName, categorias, estadosEquipo, clasesActivo, resolveEquipmentClase } = useBio();
   const searchParams = Route.useSearch();
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("todas");
@@ -117,8 +117,18 @@ function EquiposPage() {
       }
 
       const matchUbi = ubi === "todas" || e.ubicacionId === ubi;
-      const isTec = (e.codigo?.startsWith("TI-") ?? false) || e.claseActivo === "Tecnologico";
-      const matchClase = clase === "todas" || (clase === "tecnologico" ? isTec : !isTec);
+      let matchClase = true;
+      if (clase !== "todas") {
+        const resolved = resolveEquipmentClase(e);
+        const target = clase.trim().toLowerCase();
+        matchClase =
+          resolved.valor.trim().toLowerCase() === target ||
+          resolved.prefijo.trim().toLowerCase() === target ||
+          (target === "biomedico" && resolved.prefijo === "BM") ||
+          (target === "tecnologico" && resolved.prefijo === "TI") ||
+          (target === "mobiliario" && resolved.prefijo === "MO") ||
+          (target === "instrumental" && resolved.prefijo === "IN");
+      }
 
       // QA-050: Regla canónica para sincronizar historial con inventario
       const mants = (db.maintenance || []).filter(
@@ -198,8 +208,16 @@ function EquiposPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="todas">Todas las clases</SelectItem>
-              <SelectItem value="biomedico">Solo Biomédicos (BM)</SelectItem>
-              <SelectItem value="tecnologico">Solo Tecnológicos (TI)</SelectItem>
+              {(clasesActivo && clasesActivo.length > 0 ? clasesActivo : [
+                { valor: "Equipo Biomédico", prefijo: "BM" },
+                { valor: "Equipo Tecnológico / TI", prefijo: "TI" },
+                { valor: "Mobiliario", prefijo: "MO" },
+                { valor: "Instrumental", prefijo: "IN" },
+              ]).map((c) => (
+                <SelectItem key={c.valor} value={c.valor}>
+                  {c.valor} ({c.prefijo}-)
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
           <div className="relative">
@@ -218,7 +236,7 @@ function EquiposPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="todas">Todas las categorías</SelectItem>
-              {Array.from(new Set([...categorias, ...CATEGORIES])).map((c) => (
+              {categorias.map((c) => (
                 <SelectItem key={c} value={c}>
                   {c}
                 </SelectItem>
@@ -232,7 +250,7 @@ function EquiposPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="todos">Todos los estados</SelectItem>
-              {Array.from(new Set([...estadosEquipo, ...EQUIPMENT_STATUSES])).map((s) => (
+              {estadosEquipo.map((s) => (
                 <SelectItem key={s} value={s}>
                   {s}
                 </SelectItem>
@@ -298,7 +316,7 @@ function EquiposPage() {
               )}
               {clase !== "todas" && (
                 <Badge variant="secondary" className="text-[11px]">
-                  Clase: {clase === "biomedico" ? "Biomédicos" : "Tecnológicos"}
+                  Clase: {clase}
                 </Badge>
               )}
               {q && (
@@ -319,6 +337,7 @@ function EquiposPage() {
                 setUbi("todas");
                 setClase("todas");
                 setCurrentPage(1);
+                navigate({ to: "/equipos" });
               }}
               className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
             >
@@ -347,15 +366,28 @@ function EquiposPage() {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <span className="font-bold text-base text-amber-600 dark:text-amber-400">{e.codigo}</span>
-                      {isTec ? (
-                        <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 text-blue-600 dark:text-blue-400 border-blue-400/30 bg-blue-500/10 font-mono">
-                          TI
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 text-emerald-600 dark:text-emerald-400 border-emerald-400/30 bg-emerald-500/10 font-mono">
-                          BM
-                        </Badge>
-                      )}
+                      {(() => {
+                        const resolved = resolveEquipmentClase(e);
+                        const p = (resolved.prefijo || "BM").toUpperCase();
+                        const colorClass =
+                          p === "TI"
+                            ? "text-blue-600 dark:text-blue-400 border-blue-400/30 bg-blue-500/10"
+                            : p === "MO" || p === "MB"
+                            ? "text-purple-600 dark:text-purple-400 border-purple-400/30 bg-purple-500/10"
+                            : p === "IN" || p === "IQ"
+                            ? "text-amber-600 dark:text-amber-400 border-amber-400/30 bg-amber-500/10"
+                            : "text-emerald-600 dark:text-emerald-400 border-emerald-400/30 bg-emerald-500/10";
+
+                        return (
+                          <Badge
+                            variant="outline"
+                            className={`text-[9px] px-1.5 py-0 h-4 font-mono ${colorClass}`}
+                            title={resolved.valor}
+                          >
+                            {p}
+                          </Badge>
+                        );
+                      })()}
                     </div>
                     <StatusBadge status={e.estado} />
                   </div>
@@ -449,15 +481,28 @@ function EquiposPage() {
                     <TableCell className="font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
                         <span>{e.codigo}</span>
-                        {(e.codigo?.startsWith("TI-") ?? false) || e.claseActivo === "Tecnologico" ? (
-                          <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 text-blue-600 dark:text-blue-400 border-blue-400/30 bg-blue-500/10 font-mono">
-                            TI
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 text-emerald-600 dark:text-emerald-400 border-emerald-400/30 bg-emerald-500/10 font-mono">
-                            BM
-                          </Badge>
-                        )}
+                        {(() => {
+                          const resolved = resolveEquipmentClase(e);
+                          const p = (resolved.prefijo || "BM").toUpperCase();
+                          const colorClass =
+                            p === "TI"
+                              ? "text-blue-600 dark:text-blue-400 border-blue-400/30 bg-blue-500/10"
+                              : p === "MO" || p === "MB"
+                              ? "text-purple-600 dark:text-purple-400 border-purple-400/30 bg-purple-500/10"
+                              : p === "IN" || p === "IQ"
+                              ? "text-amber-600 dark:text-amber-400 border-amber-400/30 bg-amber-500/10"
+                              : "text-emerald-600 dark:text-emerald-400 border-emerald-400/30 bg-emerald-500/10";
+
+                          return (
+                            <Badge
+                              variant="outline"
+                              className={`text-[9px] px-1.5 py-0 h-4 font-mono ${colorClass}`}
+                              title={resolved.valor}
+                            >
+                              {p}
+                            </Badge>
+                          );
+                        })()}
                       </div>
                     </TableCell>
                     <TableCell>

@@ -366,7 +366,8 @@ function UbicacionesPage() {
   const { db, user, canEdit, toggleLocation, deleteLocation } = useBio();
 
   const isGlobalUser =
-    user?.email === "admin@bioasset.pe" ||
+    ((user?.rol || "").toLowerCase() === "admin" &&
+      (!(user?.sede) || (user?.sede || "").toLowerCase().includes("todas"))) ||
     (user?.sede || "").toLowerCase().includes("todas");
 
   // Group locations by Sede -> Piso
@@ -381,10 +382,9 @@ function UbicacionesPage() {
       const p = loc.piso || "Piso 1";
 
       if (!acc[s]) acc[s] = {};
-
-      if (!acc[s][p]) acc[s][p] = [];
-
-      acc[s][p].push(loc);
+      const targetSede = acc[s]!;
+      if (!targetSede[p]) targetSede[p] = [];
+      targetSede[p]!.push(loc);
 
       return acc;
     },

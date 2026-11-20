@@ -76,7 +76,7 @@ const NAV: NavItem[] = [
 
   { to: "/usuarios", label: "Usuarios", icon: Users, module: "usuarios" },
 
-  { to: "/controles", label: "Controles", icon: SlidersHorizontal, adminOrBiomedico: true },
+  { to: "/controles", label: "Controles", icon: SlidersHorizontal, module: "controles" },
 
   { to: "/configuracion", label: "Configuración", icon: Settings, module: "configuracion" },
 ];
@@ -139,7 +139,10 @@ const passwordRegex = /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*_=+.-]).{9,}$/;
 function LoginScreen() {
   const { login } = useBio();
 
-  const searchParams = new URLSearchParams(window.location.search);
+  const searchParams = useMemo(() => {
+    if (typeof window === "undefined") return new URLSearchParams();
+    return new URLSearchParams(window.location.search);
+  }, []);
 
   const resetEmail = searchParams.get("reset_email");
 
@@ -280,7 +283,9 @@ function LoginScreen() {
             Creo<span className="text-[#F2B705]">+</span>
           </div>
 
-          <CardTitle className="text-2xl text-[#F2B705] mt-0">BIOASSET</CardTitle>
+          <CardTitle className="text-2xl text-amber-600 dark:text-amber-400 font-extrabold mt-0">
+            BIOASSET
+          </CardTitle>
 
           <CardDescription className="mt-2">
             Creamos posibilidades para una mejor salud.
@@ -620,11 +625,12 @@ export function AppShell({
 
   children: ReactNode;
 }) {
-  const { ready, user, logout } = useBio();
+  const { ready, user, logout, theme, setTheme } = useBio();
 
   useEffect(() => {
     if (!user) return;
     const interval = setInterval(async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const res = await fetchApi("/auth/me");
         if (res && res.user && res.user.activo === false) {
@@ -641,7 +647,7 @@ export function AppShell({
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (user && window.location.search.includes("reset_email")) {
+    if (user && typeof window !== "undefined" && window.location.search.includes("reset_email")) {
       logout();
     }
   }, [user, logout]);
@@ -718,6 +724,25 @@ export function AppShell({
                         </p>
                       </div>
                     </div>
+                    <div className="flex items-center justify-between mb-3 px-1">
+                      <span className="text-xs text-sidebar-foreground/70">Tema de interfaz:</span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-xs text-sidebar-foreground hover:bg-sidebar-accent gap-1.5 h-7 px-2 cursor-pointer"
+                        onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+                      >
+                        {theme === "dark" ? (
+                          <>
+                            <Sun className="size-3.5 text-amber-400" /> Claro
+                          </>
+                        ) : (
+                          <>
+                            <Moon className="size-3.5 text-sidebar-foreground/70" /> Oscuro
+                          </>
+                        )}
+                      </Button>
+                    </div>
                     <Button
                       variant="secondary"
                       size="sm"
@@ -743,7 +768,21 @@ export function AppShell({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="rounded-full text-foreground hover:bg-accent shrink-0 cursor-pointer"
+                onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+                title={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+                aria-label="Alternar tema de interfaz"
+              >
+                {theme === "dark" ? (
+                  <Sun className="size-4 text-amber-400" />
+                ) : (
+                  <Moon className="size-4 text-muted-foreground" />
+                )}
+              </Button>
               <NotificationBell />
               {actions && <div className="hidden sm:flex items-center gap-2">{actions}</div>}
             </div>

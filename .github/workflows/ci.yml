@@ -1,0 +1,57 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+
+jobs:
+  lint-and-build-frontend:
+    name: Frontend Quality & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Linter (ESLint)
+        run: npx eslint src --quiet
+
+      - name: Build Application
+        run: npm run build
+
+  build-backend-services:
+    name: Backend .NET Services Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build Auth Service
+        run: dotnet build services/auth-service/auth-service.csproj -c Release
+
+      - name: Build Inventario Service
+        run: dotnet build services/inventario-service/inventario-service.csproj -c Release
+
+      - name: Build Mantenimiento Service
+        run: dotnet build services/mantenimiento-service/mantenimiento-service.csproj -c Release
+
+      - name: Build Alertas Service
+        run: dotnet build services/alertas-service/alertas-service.csproj -c Release
+
+      - name: Build Analitica Service
+        run: dotnet build services/analitica-service/analitica-service.csproj -c Release

@@ -7,14 +7,12 @@ using System.Threading.Tasks;
 public static class EmailSender {
     private static readonly string ResendApiKey = Environment.GetEnvironmentVariable("RESEND_API_KEY") ?? "";
     private static readonly string SendGridApiKey = Environment.GetEnvironmentVariable("SENDGRID_API_KEY") ?? "";
+    private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
 
     public static async Task SendEmail(string to, string subject, string bodyHtml) {
         // 1. Intentar envío ultrarrápido con Resend
         if (!string.IsNullOrWhiteSpace(ResendApiKey)) {
             try {
-                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-                client.DefaultRequestHeaders.Add("Authorization", $"Bearer {ResendApiKey}");
-
                 var resendPayload = new {
                     from = "BioAsset Services <onboarding@resend.dev>",
                     to = new[] { to },
@@ -25,7 +23,12 @@ public static class EmailSender {
                 var resendJson = JsonSerializer.Serialize(resendPayload);
                 var resendContent = new StringContent(resendJson, Encoding.UTF8, "application/json");
 
-                var resendResponse = await client.PostAsync("https://api.resend.com/emails", resendContent);
+                using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.resend.com/emails") {
+                    Content = resendContent
+                };
+                request.Headers.Add("Authorization", $"Bearer {ResendApiKey}");
+
+                var resendResponse = await _httpClient.SendAsync(request);
 
                 if (resendResponse.IsSuccessStatusCode) {
                     Console.WriteLine($"[Resend] Email enviado exitosamente a {to} en tiempo real.");
@@ -42,9 +45,7 @@ public static class EmailSender {
         // 2. Fallback con SendGrid si Resend no está configurado con dominio público para ese destinatario
         if (!string.IsNullOrWhiteSpace(SendGridApiKey)) {
             try {
-                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-                client.DefaultRequestHeaders.Add("Authorization", $"Bearer {SendGridApiKey}");
-
+                var senderEmail = Environment.GetEnvironmentVariable("SENDGRID_FROM_EMAIL") ?? Environment.GetEnvironmentVariable("SENDER_EMAIL") ?? "notificaciones@bioasset.pe";
                 var payload = new {
                     personalizations = new[] {
                         new {
@@ -52,7 +53,7 @@ public static class EmailSender {
                             subject = subject
                         }
                     },
-                    from = new { email = "victor.rivera@upch.pe", name = "BioAsset Services" },
+                    from = new { email = senderEmail, name = "BioAsset Services" },
                     content = new[] {
                         new { type = "text/html", value = bodyHtml }
                     }
@@ -61,7 +62,12 @@ public static class EmailSender {
                 var json = JsonSerializer.Serialize(payload);
                 var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-                var response = await client.PostAsync("https://api.sendgrid.com/v3/mail/send", content);
+                using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.sendgrid.com/v3/mail/send") {
+                    Content = content
+                };
+                request.Headers.Add("Authorization", $"Bearer {SendGridApiKey}");
+
+                var response = await _httpClient.SendAsync(request);
 
                 if (response.IsSuccessStatusCode) {
                     Console.WriteLine($"[SendGrid Fallback] Email enviado exitosamente a {to}");

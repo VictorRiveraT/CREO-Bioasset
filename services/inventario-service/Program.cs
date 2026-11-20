@@ -17,7 +17,10 @@ using QRCoder;
 using RabbitMQ.Client;
 using System.Text.Json;
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddDbContext<InvDb>(o => o.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
+builder.Services.AddDbContext<InvDb>(o => o.UseSqlServer(
+    builder.Configuration.GetConnectionString("Default"),
+    sqlOpts => sqlOpts.EnableRetryOnFailure(5, TimeSpan.FromSeconds(10), null)
+));
 builder.Services.AddCors();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options => {
@@ -33,43 +36,65 @@ app.UseCors(b => b.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
 app.UseAuthentication();
 app.UseAuthorization();
 
+static List<string> GetUserAllowedSedes(HttpContext ctx) {
+    var list = new List<string>();
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    if (!string.IsNullOrEmpty(sede)) {
+        var sl = sede.Trim().ToLower();
+        list.Add(sl);
+        if (sl == "surco") list.Add("santiago de surco");
+        if (sl == "santiago de surco") list.Add("surco");
+    }
+    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+    if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+        var today = DateTime.UtcNow.AddHours(-5).Date;
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+            if (temp != null) {
+                foreach (var s in temp) {
+                    var sl = s.Trim().ToLower();
+                    list.Add(sl);
+                    if (sl == "surco") list.Add("santiago de surco");
+                    if (sl == "santiago de surco") list.Add("surco");
+                }
+            }
+        } catch {}
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+            foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                    bool expired = false;
+                    if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
+                        if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
+                            expired = true;
+                        }
+                    }
+                    if (!expired) {
+                        var sl = s.GetString()!.Trim().ToLower();
+                        list.Add(sl);
+                        if (sl == "surco") list.Add("santiago de surco");
+                        if (sl == "santiago de surco") list.Add("surco");
+                    }
+                }
+            }
+        } catch {}
+    }
+    return list.Distinct().ToList();
+}
+
+static bool IsUserGlobal(HttpContext ctx) {
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+    var rolNorm = (rol ?? "").Trim().ToLower();
+    return (rolNorm == "admin" || rolNorm == "administrador") && (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas"));
+}
+
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
 app.MapGet("/ubicaciones", [Authorize] async (InvDb db, HttpContext ctx) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    bool isGlobal = string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas");
-
     var list = await db.Ubicaciones.ToListAsync();
-    if (!isGlobal && !string.IsNullOrEmpty(sede)) {
-        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-        var sedesPermitidas = new List<string> { sede.Trim().ToLower() };
-        if (sede.Trim().ToLower() == "surco") sedesPermitidas.Add("santiago de surco");
-        if (sede.Trim().ToLower() == "santiago de surco") sedesPermitidas.Add("surco");
-        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
-                if (temp != null) {
-                    foreach (var s in temp) {
-                        var sl = s.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
-                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
-                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                        var sl = s.GetString()!.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-        }
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         list = list.Where(u => sedesPermitidas.Contains((u.Sede ?? "").Trim().ToLower())).ToList();
     }
     return Results.Ok(new { ubicaciones = list });
@@ -306,7 +331,43 @@ app.MapDelete("/marcas/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid
 });
 
 // ==================== CATÁLOGOS / OPCIONES DEL SISTEMA ====================
-app.MapGet("/opciones", [Authorize] async (InvDb db, string? tipo, string? sede) => {
+app.MapGet("/opciones", [Authorize] async (InvDb db, HttpContext ctx, string? tipo, string? sede) => {
+    var userSede = ctx.User.FindFirst("sede")?.Value;
+    var isGlobal = string.IsNullOrEmpty(userSede) || userSede.Trim().ToLower() == "todas" || userSede.ToLower().Contains("todas");
+    
+    var sedesPermitidas = new List<string>();
+    if (!string.IsNullOrEmpty(userSede)) {
+        var sl = userSede.Trim().ToLower();
+        sedesPermitidas.Add(sl);
+        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+    }
+    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+    if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+            if (temp != null) {
+                foreach (var s in temp) {
+                    var sl = s.Trim().ToLower();
+                    sedesPermitidas.Add(sl);
+                    if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                    if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                }
+            }
+        } catch {}
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+            foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                    var sl = s.GetString()!.Trim().ToLower();
+                    sedesPermitidas.Add(sl);
+                    if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                    if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                }
+            }
+        } catch {}
+    }
+
     var q = db.OpcionesCatalogo.AsQueryable();
     if (!string.IsNullOrEmpty(tipo)) {
         q = q.Where(o => o.Tipo == tipo.ToLower());
@@ -314,20 +375,72 @@ app.MapGet("/opciones", [Authorize] async (InvDb db, string? tipo, string? sede)
     if (!string.IsNullOrEmpty(sede) && sede != "todas") {
         q = q.Where(o => o.Sede == null || o.Sede == "" || o.Sede == "Todas" || o.Sede == sede);
     }
+    if (!isGlobal) {
+        q = q.Where(o => o.Sede == null || o.Sede == "" || o.Sede == "Todas" || sedesPermitidas.Contains(o.Sede.ToLower()));
+    }
+
     var list = await q.OrderBy(o => o.Tipo).ThenBy(o => o.Orden).ThenBy(o => o.Valor).ToListAsync();
     return Results.Ok(new { opciones = list });
 });
 
-app.MapPost("/opciones", [Authorize(Roles = "admin,biomedico")] async (OpcionCatalogo dto, InvDb db) => {
+app.MapPost("/opciones", [Authorize(Roles = "admin,biomedico")] async (OpcionCatalogo dto, InvDb db, HttpContext ctx) => {
     if (string.IsNullOrWhiteSpace(dto.Tipo) || string.IsNullOrWhiteSpace(dto.Valor)) {
         return Results.BadRequest(new { error = "El tipo y el valor son obligatorios." });
     }
     dto.Tipo = dto.Tipo.Trim().ToLowerInvariant();
     dto.Valor = dto.Valor.Trim();
 
-    var exists = await db.OpcionesCatalogo.AnyAsync(o => o.Tipo == dto.Tipo && o.Valor.ToLower() == dto.Valor.ToLower());
+    var userSede = ctx.User.FindFirst("sede")?.Value;
+    var isGlobal = string.IsNullOrEmpty(userSede) || userSede.Trim().ToLower() == "todas" || userSede.ToLower().Contains("todas");
+    var sedesPermitidas = new List<string>();
+    if (!string.IsNullOrEmpty(userSede)) {
+        var sl = userSede.Trim().ToLower();
+        sedesPermitidas.Add(sl);
+        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+    }
+    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+    if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+            if (temp != null) {
+                foreach (var s in temp) {
+                    var sl = s.Trim().ToLower();
+                    sedesPermitidas.Add(sl);
+                    if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                    if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                }
+            }
+        } catch {}
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+            foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                    var sl = s.GetString()!.Trim().ToLower();
+                    sedesPermitidas.Add(sl);
+                    if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                    if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                }
+            }
+        } catch {}
+    }
+
+    if (!isGlobal) {
+        if (string.IsNullOrEmpty(dto.Sede) || dto.Sede == "Todas") {
+            dto.Sede = userSede;
+        } else if (!sedesPermitidas.Contains(dto.Sede.Trim().ToLower())) {
+            return Results.Forbid();
+        }
+    } else {
+        if (string.IsNullOrEmpty(dto.Sede)) dto.Sede = "Todas";
+    }
+
+    var exists = await db.OpcionesCatalogo.AnyAsync(o => 
+        o.Tipo == dto.Tipo && 
+        o.Valor.ToLower() == dto.Valor.ToLower() && 
+        ((o.Sede ?? "Todas").ToLower() == (dto.Sede ?? "Todas").ToLower() || (o.Sede ?? "Todas").ToLower() == "todas" || (dto.Sede ?? "Todas").ToLower() == "todas"));
     if (exists) {
-        return Results.BadRequest(new { error = $"Ya existe una opción con el valor '{dto.Valor}' para esta categoría." });
+        return Results.BadRequest(new { error = $"Ya existe una opción con el valor '{dto.Valor}' para este catálogo en el ámbito institucional seleccionado." });
     }
 
     if (dto.Id == Guid.Empty) dto.Id = Guid.NewGuid();
@@ -336,9 +449,54 @@ app.MapPost("/opciones", [Authorize(Roles = "admin,biomedico")] async (OpcionCat
     return Results.Created($"/opciones/{dto.Id}", dto);
 });
 
-app.MapPut("/opciones/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, OpcionCatalogo dto, InvDb db) => {
+app.MapPut("/opciones/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, OpcionCatalogo dto, InvDb db, HttpContext ctx) => {
     var op = await db.OpcionesCatalogo.FindAsync(id);
     if (op == null) return Results.NotFound(new { error = "Opción no encontrada." });
+
+    var userSede = ctx.User.FindFirst("sede")?.Value;
+    var isGlobal = string.IsNullOrEmpty(userSede) || userSede.Trim().ToLower() == "todas" || userSede.ToLower().Contains("todas");
+    if (!isGlobal) {
+        var sedesPermitidas = new List<string>();
+        if (!string.IsNullOrEmpty(userSede)) {
+            var sl = userSede.Trim().ToLower();
+            sedesPermitidas.Add(sl);
+            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+        }
+        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+                if (temp != null) {
+                    foreach (var s in temp) {
+                        var sl = s.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                        var sl = s.GetString()!.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+        }
+
+        // Si la opción actual es global ("Todas"), los administradores de sede única no pueden alterarla
+        if (string.IsNullOrEmpty(op.Sede) || op.Sede == "Todas" || !sedesPermitidas.Contains(op.Sede.Trim().ToLower())) {
+            return Results.Forbid();
+        }
+        if (!string.IsNullOrEmpty(dto.Sede) && (dto.Sede == "Todas" || !sedesPermitidas.Contains(dto.Sede.Trim().ToLower()))) {
+            return Results.Forbid();
+        }
+    }
 
     if (!string.IsNullOrWhiteSpace(dto.Valor)) op.Valor = dto.Valor.Trim();
     if (dto.Descripcion != null) op.Descripcion = dto.Descripcion.Trim();
@@ -350,13 +508,57 @@ app.MapPut("/opciones/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid 
     return Results.Ok(op);
 });
 
-app.MapDelete("/opciones/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, InvDb db) => {
+app.MapDelete("/opciones/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, InvDb db, HttpContext ctx) => {
     var op = await db.OpcionesCatalogo.FindAsync(id);
     if (op == null) return Results.NotFound(new { error = "Opción no encontrada." });
+
+    var userSede = ctx.User.FindFirst("sede")?.Value;
+    var isGlobal = string.IsNullOrEmpty(userSede) || userSede.Trim().ToLower() == "todas" || userSede.ToLower().Contains("todas");
+    if (!isGlobal) {
+        var sedesPermitidas = new List<string>();
+        if (!string.IsNullOrEmpty(userSede)) {
+            var sl = userSede.Trim().ToLower();
+            sedesPermitidas.Add(sl);
+            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+        }
+        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+                if (temp != null) {
+                    foreach (var s in temp) {
+                        var sl = s.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+            try {
+                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                        var sl = s.GetString()!.Trim().ToLower();
+                        sedesPermitidas.Add(sl);
+                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
+                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
+                    }
+                }
+            } catch {}
+        }
+
+        if (string.IsNullOrEmpty(op.Sede) || op.Sede == "Todas" || !sedesPermitidas.Contains(op.Sede.Trim().ToLower())) {
+            return Results.Forbid();
+        }
+    }
 
     if (op.Tipo == "categoria_equipo") {
         var used = await db.Activos.AnyAsync(a => a.Categoria.ToLower() == op.Valor.ToLower());
         if (used) return Results.BadRequest(new { error = "No se puede eliminar la categoría porque hay equipos asociados a ella. Puede desactivarla en su lugar." });
+    } else if (op.Tipo == "clase_activo") {
+        var used = await db.Activos.AnyAsync(a => a.ClaseActivo != null && a.ClaseActivo.ToLower() == op.Valor.ToLower());
+        if (used) return Results.BadRequest(new { error = "No se puede eliminar la clase de activo (UPSS) porque hay equipos asociados a ella. Puede desactivarla en su lugar." });
     } else if (op.Tipo == "estado_equipo") {
         var used = await db.Activos.AnyAsync(a => a.Estado.ToLower() == op.Valor.ToLower());
         if (used) return Results.BadRequest(new { error = "No se puede eliminar el estado porque hay equipos con este estado. Puede desactivarlo en su lugar." });
@@ -370,8 +572,16 @@ app.MapDelete("/opciones/{id}", [Authorize(Roles = "admin,biomedico")] async (Gu
     return Results.Ok(new { message = "Opción eliminada exitosamente." });
 });
 
-app.MapGet("/activos", [Authorize] async (InvDb db, string? ubicacion, string? estado, int page = 1, int limit = 1000) => {
+app.MapGet("/activos", [Authorize] async (InvDb db, HttpContext ctx, string? ubicacion, string? estado, int page = 1, int limit = 1000) => {
     var q = db.Activos.AsQueryable();
+    if (!IsUserGlobal(ctx)) {
+        var allowedSedes = GetUserAllowedSedes(ctx);
+        var allowedUbicaciones = await db.Ubicaciones
+            .Where(u => u.Sede != null && allowedSedes.Contains(u.Sede.Trim().ToLower()))
+            .Select(u => u.Id)
+            .ToListAsync();
+        q = q.Where(a => allowedUbicaciones.Contains(a.UbicacionId));
+    }
     if(!string.IsNullOrEmpty(ubicacion) && ubicacion != "todas") q = q.Where(a => a.UbicacionId.ToString() == ubicacion);
     if(!string.IsNullOrEmpty(estado) && estado != "todos") q = q.Where(a => a.Estado == estado);
     var total = await q.CountAsync();
@@ -379,7 +589,7 @@ app.MapGet("/activos", [Authorize] async (InvDb db, string? ubicacion, string? e
     return Results.Ok(new { activos = items, total, page, limit });
 });
 
-app.MapGet("/activos/{id}", [Authorize] async (string id, InvDb db) => {
+app.MapGet("/activos/{id}", [Authorize] async (string id, InvDb db, HttpContext ctx) => {
     Activo? a = null;
     if (Guid.TryParse(id, out var guidId)) {
         a = await db.Activos.FindAsync(guidId);
@@ -387,7 +597,15 @@ app.MapGet("/activos/{id}", [Authorize] async (string id, InvDb db) => {
     if (a == null) {
         a = await db.Activos.FirstOrDefaultAsync(x => x.Codigo == id || x.Serie == id);
     }
-    return a != null ? Results.Ok(new { activo = a }) : Results.NotFound();
+    if (a == null) return Results.NotFound();
+    if (!IsUserGlobal(ctx)) {
+        var u = await db.Ubicaciones.FindAsync(a.UbicacionId);
+        if (u != null) {
+            var allowedSedes = GetUserAllowedSedes(ctx);
+            if (!allowedSedes.Contains((u.Sede ?? "").Trim().ToLower())) return Results.Forbid();
+        }
+    }
+    return Results.Ok(new { activo = a });
 });
 
 app.MapGet("/activos/public/{id}", async (string id, InvDb db) => {
@@ -413,6 +631,7 @@ app.MapGet("/activos/public/{id}", async (string id, InvDb db) => {
             a.Marca,
             a.Modelo,
             a.Serie,
+            a.ClaseActivo,
             UbicacionNombre = ubicacionNombre,
             a.Estado,
             a.Criticidad
@@ -421,14 +640,16 @@ app.MapGet("/activos/public/{id}", async (string id, InvDb db) => {
 });
 
 app.MapPut("/activos/{id}", [Authorize(Roles = "admin,inventario,biomedico")] async (Guid id, Activo dto, InvDb db, HttpContext ctx) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
     var a = await db.Activos.FindAsync(id);
     if (a == null) return Results.NotFound(new { error = "Activo no encontrado." });
-    if (rol != "admin" && sede != "Todas") {
+    if (!IsUserGlobal(ctx)) {
+        var allowedSedes = GetUserAllowedSedes(ctx);
         var oldU = await db.Ubicaciones.FindAsync(a.UbicacionId);
         var newU = await db.Ubicaciones.FindAsync(dto.UbicacionId);
-        if((oldU != null && oldU.Sede != sede) || (newU != null && newU.Sede != sede)) return Results.Forbid();
+        if ((oldU != null && !allowedSedes.Contains((oldU.Sede ?? "").Trim().ToLower())) || 
+            (newU != null && !allowedSedes.Contains((newU.Sede ?? "").Trim().ToLower()))) {
+            return Results.Forbid();
+        }
     }
     var cleanCodigo = (dto.Codigo ?? "").Trim();
     var cleanSerie = (dto.Serie ?? "").Trim();
@@ -448,17 +669,17 @@ app.MapPut("/activos/{id}", [Authorize(Roles = "admin,inventario,biomedico")] as
     a.UbicacionId = dto.UbicacionId;
     a.FechaAdquisicion = dto.FechaAdquisicion;
     a.ProximoMantenimiento = dto.ProximoMantenimiento;
+    if (dto.ClaseActivo != null) a.ClaseActivo = dto.ClaseActivo.Trim();
     await db.SaveChangesAsync(); 
     EventBus.Publish("activos_q", new { Action = "Updated", Data = a });
     return Results.Ok(new { activo = a });
 });
 
 app.MapPost("/activos", [Authorize(Roles = "admin,inventario,biomedico")] async (Activo dto, InvDb db, HttpContext ctx) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    if (rol != "admin" && sede != "Todas") {
+    if (!IsUserGlobal(ctx)) {
+        var allowedSedes = GetUserAllowedSedes(ctx);
         var u = await db.Ubicaciones.FindAsync(dto.UbicacionId);
-        if (u == null || u.Sede != sede) return Results.Forbid();
+        if (u == null || !allowedSedes.Contains((u.Sede ?? "").Trim().ToLower())) return Results.Forbid();
     }
     var cleanCodigo = (dto.Codigo ?? "").Trim();
     var cleanSerie = (dto.Serie ?? "").Trim();
@@ -497,9 +718,28 @@ app.MapPost("/activos", [Authorize(Roles = "admin,inventario,biomedico")] async 
     return Results.Created("", new { activo = dto, qrImage = qrBase64 });
 });
 
-app.MapMethods("/activos/{id}", new[]{"PATCH"}, [Authorize(Roles = "admin,inventario,biomedico")] async (Guid id, System.Text.Json.Nodes.JsonObject patch, InvDb db) => {
+app.MapMethods("/activos/{id}", new[]{"PATCH"}, [Authorize(Roles = "admin,inventario,biomedico,asistencial,tecnico")] async (Guid id, System.Text.Json.Nodes.JsonObject patch, InvDb db, HttpContext ctx) => {
     var a = await db.Activos.FindAsync(id);
     if(a==null) return Results.NotFound();
+
+    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value?.ToLower() ?? "";
+    bool isStaffOnly = (rol == "asistencial" || rol == "tecnico");
+
+    if (!IsUserGlobal(ctx)) {
+        var allowedSedes = GetUserAllowedSedes(ctx);
+        var u = await db.Ubicaciones.FindAsync(a.UbicacionId);
+        if (u != null && !allowedSedes.Contains((u.Sede ?? "").Trim().ToLower())) return Results.Forbid();
+    }
+
+    if (isStaffOnly) {
+        if (patch.TryGetPropertyValue("estado", out var est) && est != null) {
+            a.Estado = est.ToString();
+            await db.SaveChangesAsync();
+            EventBus.Publish("activos_q", new { Action = "Updated", Data = a });
+            return Results.Ok(new { activo = a });
+        }
+        return Results.Forbid();
+    }
     
     if (patch.TryGetPropertyValue("codigo", out var codigo) && codigo != null) {
         var cleanCod = codigo.ToString().Trim();
@@ -519,13 +759,21 @@ app.MapMethods("/activos/{id}", new[]{"PATCH"}, [Authorize(Roles = "admin,invent
         }
         a.Serie = cleanSer;
     }
-    if (patch.TryGetPropertyValue("estado", out var est) && est != null) a.Estado = est.ToString();
+    if (patch.TryGetPropertyValue("estado", out var estVal) && estVal != null) a.Estado = estVal.ToString();
     if (patch.TryGetPropertyValue("ubicacionId", out var ubi) && ubi != null) {
-        if (Guid.TryParse(ubi.ToString(), out var guid)) a.UbicacionId = guid;
+        if (Guid.TryParse(ubi.ToString(), out var guid)) {
+            if (!IsUserGlobal(ctx)) {
+                var newU = await db.Ubicaciones.FindAsync(guid);
+                var allowedSedes = GetUserAllowedSedes(ctx);
+                if (newU == null || !allowedSedes.Contains((newU.Sede ?? "").Trim().ToLower())) return Results.Forbid();
+            }
+            a.UbicacionId = guid;
+        }
     }
     if (patch.TryGetPropertyValue("fechaAdquisicion", out var fa) && fa != null) a.FechaAdquisicion = fa.ToString();
     if (patch.TryGetPropertyValue("proximoMantenimiento", out var pm) && pm != null) a.ProximoMantenimiento = pm.ToString();
     if (patch.TryGetPropertyValue("criticidad", out var crit) && crit != null) a.Criticidad = crit.ToString();
+    if (patch.TryGetPropertyValue("claseActivo", out var claseAct) && claseAct != null) a.ClaseActivo = claseAct.ToString().Trim();
 
     await db.SaveChangesAsync();
     EventBus.Publish("activos_q", new { Action = "Updated", Data = a });
@@ -533,18 +781,13 @@ app.MapMethods("/activos/{id}", new[]{"PATCH"}, [Authorize(Roles = "admin,invent
 });
 
 app.MapGet("/movimientos", [Authorize] async (InvDb db, HttpContext ctx, int page = 1, int limit = 1000) => {
-    var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-    var sedes = new List<string>();
-    if(sede != null) sedes.Add(sede);
-    if(!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-        try { var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal); if(temp != null) sedes.AddRange(temp); } catch {}
-        try { var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal); foreach(var t in temp) { if(t.TryGetProperty("sede", out var s)) sedes.Add(s.GetString()); } } catch {}
-    }
     var q = db.Movimientos.AsQueryable();
-    if (rol != "admin" && sede != "Todas") {
-        var allowedUbicaciones = await db.Ubicaciones.Where(u => sedes.Contains(u.Sede)).Select(u => u.Id).ToListAsync();
+    if (!IsUserGlobal(ctx)) {
+        var allowedSedes = GetUserAllowedSedes(ctx);
+        var allowedUbicaciones = await db.Ubicaciones
+            .Where(u => u.Sede != null && allowedSedes.Contains(u.Sede.Trim().ToLower()))
+            .Select(u => u.Id)
+            .ToListAsync();
         var allowedActivos = await db.Activos.Where(a => allowedUbicaciones.Contains(a.UbicacionId)).Select(a => a.Id).ToListAsync();
         q = q.Where(m => allowedActivos.Contains(m.EquipoId));
     }
@@ -552,12 +795,32 @@ app.MapGet("/movimientos", [Authorize] async (InvDb db, HttpContext ctx, int pag
     var items = await q.OrderByDescending(m => m.Fecha).Skip((page - 1) * limit).Take(limit).ToListAsync();
     return Results.Ok(new { movimientos = items, total, page, limit });
 });
-app.MapPost("/movimientos", [Authorize] async (Movimiento dto, InvDb db) => {
-    db.Movimientos.Add(dto);
+
+app.MapPost("/movimientos", [Authorize(Roles = "admin,inventario,biomedico")] async (Movimiento dto, InvDb db, HttpContext ctx) => {
     var activo = await db.Activos.FindAsync(dto.EquipoId);
-    if (activo != null) {
-        activo.UbicacionId = dto.DestinoId;
+    if (activo == null) return Results.NotFound(new { error = "Equipo no encontrado." });
+
+    var destino = await db.Ubicaciones.FindAsync(dto.DestinoId);
+    if (destino == null) return Results.BadRequest(new { error = "La ubicación de destino especificada no existe." });
+
+    if (!IsUserGlobal(ctx)) {
+        var allowedSedes = GetUserAllowedSedes(ctx);
+        var origen = await db.Ubicaciones.FindAsync(activo.UbicacionId);
+        if ((origen != null && !allowedSedes.Contains((origen.Sede ?? "").Trim().ToLower())) ||
+            !allowedSedes.Contains((destino.Sede ?? "").Trim().ToLower())) {
+            return Results.Forbid();
+        }
     }
+
+    dto.Id = Guid.NewGuid();
+    dto.OrigenId = activo.UbicacionId;
+    if (string.IsNullOrEmpty(dto.Fecha)) dto.Fecha = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss");
+
+    var userIdStr = ctx.User.FindFirst("id")?.Value;
+    if (Guid.TryParse(userIdStr, out var uGuid)) dto.UsuarioId = uGuid;
+
+    db.Movimientos.Add(dto);
+    activo.UbicacionId = dto.DestinoId;
     await db.SaveChangesAsync();
     EventBus.Publish("movimientos_q", new { Action = "Created", Data = dto });
     return Results.Created("", dto);
@@ -624,6 +887,7 @@ using (var scope = app.Services.CreateScope()) {
                     [FechaAdquisicion] NVARCHAR(50) NULL,
                     [ProximoMantenimiento] NVARCHAR(50) NULL,
                     [Criticidad] NVARCHAR(50) NOT NULL DEFAULT 'Media',
+                    [ClaseActivo] NVARCHAR(150) NULL,
                     [activo] BIT NOT NULL DEFAULT 1
                 );
             END;
@@ -635,6 +899,8 @@ using (var scope = app.Services.CreateScope()) {
                     ALTER TABLE [inventario].[Activos] ADD [Criticidad] NVARCHAR(50) NOT NULL DEFAULT 'Media';
                 IF COL_LENGTH('[inventario].[Activos]', 'activo') IS NULL
                     ALTER TABLE [inventario].[Activos] ADD [activo] BIT NOT NULL DEFAULT 1;
+                IF COL_LENGTH('[inventario].[Activos]', 'ClaseActivo') IS NULL
+                    ALTER TABLE [inventario].[Activos] ADD [ClaseActivo] NVARCHAR(150) NULL;
             END;
         ");
     } catch (Exception e) {
@@ -691,7 +957,7 @@ using (var scope = app.Services.CreateScope()) {
         Console.WriteLine($"[Inventario Init Marcas Error]: {e.Message}");
     }
 
-    // 6. Tabla OpcionesCatalogo
+    // 6. Tabla OpcionesCatalogo y Seed de UPSS (Clase de Activo)
     try {
         dbContext.Database.ExecuteSqlRaw(@"
             IF NOT EXISTS (SELECT * FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = 'inventario' AND t.name = 'OpcionesCatalogo')
@@ -708,8 +974,113 @@ using (var scope = app.Services.CreateScope()) {
                 );
             END;
         ");
+
+        if (!dbContext.OpcionesCatalogo.Any(o => o.Tipo == "clase_activo")) {
+            dbContext.OpcionesCatalogo.AddRange(new[] {
+                new OpcionCatalogo { Tipo = "clase_activo", Valor = "Equipo Biomédico", Descripcion = "[BM] Equipos médicos y electromédicos de uso clínico y asistencial", Sede = "Todas", Orden = 1, Activo = true },
+                new OpcionCatalogo { Tipo = "clase_activo", Valor = "Equipo Tecnológico / TI", Descripcion = "[TI] Equipos de cómputo, servidores, redes y tecnología hospitalaria", Sede = "Todas", Orden = 2, Activo = true },
+                new OpcionCatalogo { Tipo = "clase_activo", Valor = "Mobiliario", Descripcion = "[MO] Camas clínicas, camillas, vitrinas y mobiliario hospitalario", Sede = "Todas", Orden = 3, Activo = true },
+                new OpcionCatalogo { Tipo = "clase_activo", Valor = "Instrumental", Descripcion = "[IN] Cajas quirúrgicas, instrumental quirúrgico y accesorios médicos esterilizables", Sede = "Todas", Orden = 4, Activo = true }
+            });
+            dbContext.SaveChanges();
+        }
+
+        if (!dbContext.OpcionesCatalogo.Any(o => o.Tipo == "categoria")) {
+            dbContext.OpcionesCatalogo.AddRange(new[] {
+                new OpcionCatalogo { Tipo = "categoria", Valor = "Diagnóstico por imagen", Descripcion = "Rayos X, ecografía, resonancia y tomografía", Sede = "Todas", Orden = 1, Activo = true },
+                new OpcionCatalogo { Tipo = "categoria", Valor = "Monitoreo", Descripcion = "Monitores multiparámetro, signos vitales y fetales", Sede = "Todas", Orden = 2, Activo = true },
+                new OpcionCatalogo { Tipo = "categoria", Valor = "Soporte vital", Descripcion = "Ventiladores, desfibriladores y anestesia", Sede = "Todas", Orden = 3, Activo = true },
+                new OpcionCatalogo { Tipo = "categoria", Valor = "Terapia", Descripcion = "Bombas de infusión, electrobisturí y fototerapia", Sede = "Todas", Orden = 4, Activo = true },
+                new OpcionCatalogo { Tipo = "categoria", Valor = "Laboratorio", Descripcion = "Analizadores clínicos, centrífugas y microscopios", Sede = "Todas", Orden = 5, Activo = true },
+                new OpcionCatalogo { Tipo = "categoria", Valor = "Odontología", Descripcion = "Sillones dentales, compresoras y piezas de mano", Sede = "Todas", Orden = 6, Activo = true },
+                new OpcionCatalogo { Tipo = "categoria", Valor = "Rehabilitación", Descripcion = "Equipos de terapia física y estimulación", Sede = "Todas", Orden = 7, Activo = true },
+                new OpcionCatalogo { Tipo = "categoria", Valor = "Tecnológico / TI", Descripcion = "Servidores, estaciones de trabajo y switches", Sede = "Todas", Orden = 8, Activo = true }
+            });
+            dbContext.SaveChanges();
+        }
+
+        if (!dbContext.OpcionesCatalogo.Any(o => o.Tipo == "estado_equipo")) {
+            dbContext.OpcionesCatalogo.AddRange(new[] {
+                new OpcionCatalogo { Tipo = "estado_equipo", Valor = "Operativo", Descripcion = "Equipo en funcionamiento normal y apto para uso clínico", Sede = "Todas", Orden = 1, Activo = true },
+                new OpcionCatalogo { Tipo = "estado_equipo", Valor = "En mantenimiento", Descripcion = "Equipo en intervención técnica o ronda preventiva", Sede = "Todas", Orden = 2, Activo = true },
+                new OpcionCatalogo { Tipo = "estado_equipo", Valor = "Fuera de servicio", Descripcion = "Equipo con falla crítica retirado de atención", Sede = "Todas", Orden = 3, Activo = true },
+                new OpcionCatalogo { Tipo = "estado_equipo", Valor = "De baja", Descripcion = "Equipo desincorporado del parque biomédico", Sede = "Todas", Orden = 4, Activo = true }
+            });
+            dbContext.SaveChanges();
+        }
+
+        if (!dbContext.OpcionesCatalogo.Any(o => o.Tipo == "motivo_traslado")) {
+            dbContext.OpcionesCatalogo.AddRange(new[] {
+                new OpcionCatalogo { Tipo = "motivo_traslado", Valor = "Mantenimiento preventivo", Descripcion = "Traslado a taller para calibración o ronda", Sede = "Todas", Orden = 1, Activo = true },
+                new OpcionCatalogo { Tipo = "motivo_traslado", Valor = "Mantenimiento correctivo", Descripcion = "Traslado por avería o reemplazo de componentes", Sede = "Todas", Orden = 2, Activo = true },
+                new OpcionCatalogo { Tipo = "motivo_traslado", Valor = "Calibración", Descripcion = "Envío a metrología o calibración certificada", Sede = "Todas", Orden = 3, Activo = true },
+                new OpcionCatalogo { Tipo = "motivo_traslado", Valor = "Préstamo inter-áreas", Descripcion = "Cesión temporal a otro servicio clínico", Sede = "Todas", Orden = 4, Activo = true },
+                new OpcionCatalogo { Tipo = "motivo_traslado", Valor = "Reubicación permanente", Descripcion = "Cambio definitivo de área o servicio", Sede = "Todas", Orden = 5, Activo = true },
+                new OpcionCatalogo { Tipo = "motivo_traslado", Valor = "Baja temporal", Descripcion = "Almacenamiento temporal por desuso", Sede = "Todas", Orden = 6, Activo = true },
+                new OpcionCatalogo { Tipo = "motivo_traslado", Valor = "Actualización tecnológica", Descripcion = "Mejora de hardware o software", Sede = "Todas", Orden = 7, Activo = true },
+                new OpcionCatalogo { Tipo = "motivo_traslado", Valor = "Evaluación técnica", Descripcion = "Inspección de seguridad eléctrica o peritaje", Sede = "Todas", Orden = 8, Activo = true }
+            });
+            dbContext.SaveChanges();
+        }
+
+        if (!dbContext.OpcionesCatalogo.Any(o => o.Tipo == "tipo_mantenimiento")) {
+            dbContext.OpcionesCatalogo.AddRange(new[] {
+                new OpcionCatalogo { Tipo = "tipo_mantenimiento", Valor = "Preventivo", Descripcion = "Mantenimiento programado periódico y limpieza", Sede = "Todas", Orden = 1, Activo = true },
+                new OpcionCatalogo { Tipo = "tipo_mantenimiento", Valor = "Correctivo", Descripcion = "Reparación ante falla o avería imprevista", Sede = "Todas", Orden = 2, Activo = true },
+                new OpcionCatalogo { Tipo = "tipo_mantenimiento", Valor = "Calibración", Descripcion = "Ajuste metrológico según patrones trazables", Sede = "Todas", Orden = 3, Activo = true },
+                new OpcionCatalogo { Tipo = "tipo_mantenimiento", Valor = "Predictivo", Descripcion = "Análisis de tendencias y desgaste de componentes", Sede = "Todas", Orden = 4, Activo = true },
+                new OpcionCatalogo { Tipo = "tipo_mantenimiento", Valor = "Instalación / Puesta en marcha", Descripcion = "Comisionamiento inicial de equipo nuevo", Sede = "Todas", Orden = 5, Activo = true }
+            });
+            dbContext.SaveChanges();
+        }
+
+        if (!dbContext.OpcionesCatalogo.Any(o => o.Tipo == "resultado_mantenimiento")) {
+            dbContext.OpcionesCatalogo.AddRange(new[] {
+                new OpcionCatalogo { Tipo = "resultado_mantenimiento", Valor = "Completado / Operativo", Descripcion = "Equipo verificado y entregado conforme", Sede = "Todas", Orden = 1, Activo = true },
+                new OpcionCatalogo { Tipo = "resultado_mantenimiento", Valor = "Pendiente de repuestos", Descripcion = "En espera de repuestos o insumos críticos", Sede = "Todas", Orden = 2, Activo = true },
+                new OpcionCatalogo { Tipo = "resultado_mantenimiento", Valor = "Requiere evaluación adicional", Descripcion = "Derivado a soporte técnico especializado", Sede = "Todas", Orden = 3, Activo = true },
+                new OpcionCatalogo { Tipo = "resultado_mantenimiento", Valor = "No superó pruebas / Fuera de servicio", Descripcion = "Rechazado en control de calidad técnica", Sede = "Todas", Orden = 4, Activo = true }
+            });
+            dbContext.SaveChanges();
+        }
+
+        if (!dbContext.OpcionesCatalogo.Any(o => o.Tipo == "falla_frecuente")) {
+            dbContext.OpcionesCatalogo.AddRange(new[] {
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Falla de encendido / No inicia", Descripcion = "{\"categoria\":\"Todas\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Problema en cable poder o circuito fuente\"}", Sede = "Todas", Orden = 1, Activo = true },
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Falla en sensor SpO2 / Cables ECG", Descripcion = "{\"categoria\":\"Monitoreo\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Sensor desconectado o cable roto\"}", Sede = "Todas", Orden = 2, Activo = true },
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Fuga de aire / presión en manguera NIBP", Descripcion = "{\"categoria\":\"Monitoreo\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Manguito o conector rápido agrietado\"}", Sede = "Todas", Orden = 3, Activo = true },
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Error de calibración en celda de O2", Descripcion = "{\"categoria\":\"Soporte vital\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Celda de oxígeno agotada o desajustada\"}", Sede = "Todas", Orden = 4, Activo = true },
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Batería degradada / no retiene carga", Descripcion = "{\"categoria\":\"Soporte vital\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Batería de litio superó ciclos de vida\"}", Sede = "Todas", Orden = 5, Activo = true },
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Pantalla táctil o perilla no responde", Descripcion = "{\"categoria\":\"Monitoreo\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Encoder rotativo o digitalizador descalibrado\"}", Sede = "Todas", Orden = 6, Activo = true },
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Alarma persistente sin causa aparente", Descripcion = "{\"categoria\":\"Todas\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Sensor sucio o umbral desajustado\"}", Sede = "Todas", Orden = 7, Activo = true },
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Fallo de palas / descarga de desfibrilador", Descripcion = "{\"categoria\":\"Reanimación\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Error de sincronismo o impedancia alta\"}", Sede = "Todas", Orden = 8, Activo = true },
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Descalibración o lectura errónea en cartucho", Descripcion = "{\"categoria\":\"Laboratorio\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Error de temperatura o pines sucios\"}", Sede = "Todas", Orden = 9, Activo = true },
+                new OpcionCatalogo { Tipo = "falla_frecuente", Valor = "Problema de conexión / red / impresión", Descripcion = "{\"categoria\":\"Tecnológico / TI\",\"marca\":\"Todas\",\"modelo\":\"Todos\",\"detalle\":\"Falla en tarjeta de red o puerto de comunicación\"}", Sede = "Todas", Orden = 10, Activo = true }
+            });
+            dbContext.SaveChanges();
+        }
+
+        // Normalizar activos existentes que no tengan asignada su Clase de Activo
+        var unassignedActivos = dbContext.Activos.Where(a => string.IsNullOrEmpty(a.ClaseActivo)).ToList();
+        if (unassignedActivos.Any()) {
+            foreach (var a in unassignedActivos) {
+                var cat = (a.Categoria ?? "").ToLower();
+                var cod = (a.Codigo ?? "").ToUpper();
+
+                if (cod.StartsWith("TI-") || cat.Contains("tecnológico") || cat.Contains("tecnologico") || cat.Contains("ti")) {
+                    a.ClaseActivo = "Equipo Tecnológico / TI";
+                } else if (cod.StartsWith("MO-") || cod.StartsWith("MB-") || cat.Contains("mobiliario")) {
+                    a.ClaseActivo = "Mobiliario";
+                } else if (cat.Contains("instrumental")) {
+                    a.ClaseActivo = "Instrumental";
+                } else {
+                    a.ClaseActivo = "Equipo Biomédico";
+                }
+            }
+            dbContext.SaveChanges();
+        }
     } catch (Exception e) {
-        Console.WriteLine($"[Inventario Init OpcionesCatalogo Error]: {e.Message}");
+        Console.WriteLine($"[Inventario Init OpcionesCatalogo / UPSS Error]: {e.Message}");
     }
 
     // 7. Seed de Ubicaciones iniciales si está vacío
@@ -760,21 +1131,42 @@ public class Activo {
     public string Marca { get; set; } = ""; public string Modelo { get; set; } = ""; public string Serie { get; set; } = ""; 
     public Guid UbicacionId { get; set; } public string Estado { get; set; } = ""; public string? FechaAdquisicion { get; set; } 
     public string? ProximoMantenimiento { get; set; } public string Criticidad { get; set; } = "Media"; 
+    public string? ClaseActivo { get; set; }
     [Column("activo"), JsonPropertyName("activo")] public bool IsActivo { get; set; } = true; 
 }
 public class Movimiento { [Key] public Guid Id { get; set; } = Guid.NewGuid(); public Guid EquipoId { get; set; } public Guid? OrigenId { get; set; } public Guid DestinoId { get; set; } public string Fecha { get; set; } = ""; public Guid UsuarioId { get; set; } public string Motivo { get; set; } = ""; public string? Observaciones { get; set; } }
 
 static class EventBus {
+    private static IConnection? _connection;
+    private static readonly object _lock = new object();
+
+    private static IConnection GetConnection() {
+        if (_connection != null && _connection.IsOpen) return _connection;
+        lock (_lock) {
+            if (_connection != null && _connection.IsOpen) return _connection;
+            var factory = new ConnectionFactory() { 
+                HostName = Environment.GetEnvironmentVariable("RABBITMQ_HOST") ?? "rabbitmq",
+                AutomaticRecoveryEnabled = true,
+                NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
+            };
+            _connection = factory.CreateConnection();
+            return _connection;
+        }
+    }
+
     public static void Publish(string queue, object message) {
         try {
-            var factory = new ConnectionFactory() { HostName = "rabbitmq" };
-            using var connection = factory.CreateConnection();
-            using var channel = connection.CreateModel();
+            var conn = GetConnection();
+            using var channel = conn.CreateModel();
             channel.QueueDeclare(queue: queue, durable: false, exclusive: false, autoDelete: false, arguments: null);
             var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
             channel.BasicPublish(exchange: "", routingKey: queue, basicProperties: null, body: body);
         } catch (Exception e) {
-            Console.WriteLine($"RabbitMQ Publish Error: {e.Message}");
+            Console.WriteLine($"RabbitMQ Publish Error ({queue}): {e.Message}");
+            lock (_lock) {
+                try { _connection?.Dispose(); } catch {}
+                _connection = null;
+            }
         }
     }
 }

@@ -5,25 +5,10 @@ export type EquipmentStatus =
   | "En mantenimiento"
   | "Fuera de servicio"
   | "Inoperativo"
-  | "De baja";
+  | "De baja"
+  | string;
 
-export const EQUIPMENT_STATUSES: EquipmentStatus[] = [
-  "Operativo",
-  "En mantenimiento",
-  "Fuera de servicio",
-  "De baja",
-];
-
-export const CATEGORIES = [
-  "Diagnóstico por imagen",
-  "Monitoreo",
-  "Soporte vital",
-  "Terapia",
-  "Laboratorio",
-  "Tecnológico / TI",
-] as const;
-
-export type Category = (typeof CATEGORIES)[number];
+export type Category = string;
 
 export type ModulePermissions = {
   view: boolean;
@@ -40,6 +25,7 @@ export type UserPermissions = {
   reportes: ModulePermissions;
   usuarios: ModulePermissions;
   configuracion: ModulePermissions;
+  controles?: ModulePermissions;
 };
 
 export interface User {
@@ -78,7 +64,7 @@ export interface Equipment {
   fechaAdquisicion: string;
   proximoMantenimiento: string;
   activo: boolean;
-  claseActivo?: "Biomedico" | "Tecnologico";
+  claseActivo?: string;
 }
 
 export interface Movement {
@@ -89,7 +75,7 @@ export interface Movement {
   fecha: string;
   usuarioId: string;
   motivo: string;
-  observaciones: string;
+  observaciones?: string;
 }
 
 export type MaintenanceType = "Preventivo" | "Correctivo";
@@ -128,6 +114,7 @@ export interface Incident {
   fecha?: string;
   fechaOcurrencia?: string;
   fechaCreacion?: string;
+  usuarioId?: string;
 }
 
 export interface DB {
@@ -156,9 +143,21 @@ export interface Alerta {
   codigoError?: string;
 }
 
+export interface ClaseActivoOption {
+  id?: string;
+  valor: string;
+  prefijo: string;
+  descripcion: string;
+  sede: string;
+  orden: number;
+  activo: boolean;
+}
+
+export type ClaseActivoUPSS = ClaseActivoOption;
+
 export interface OpcionCatalogo {
   id: string;
-  tipo: "categoria_equipo" | "estado_equipo" | "motivo_traslado" | "tipo_mantenimiento" | "resultado_mantenimiento" | "falla_frecuente" | string;
+  tipo: "categoria_equipo" | "clase_activo" | "estado_equipo" | "motivo_traslado" | "tipo_mantenimiento" | "resultado_mantenimiento" | "falla_frecuente" | string;
   valor: string;
   descripcion?: string;
   activo: boolean;

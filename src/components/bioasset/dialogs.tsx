@@ -1,8 +1,8 @@
-import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, type ReactNode } from "react";
 
 import { toast } from "sonner";
 
-import { Pencil, Trash, Download, Camera, ImagePlus, Eye, Trash2, FileText, ExternalLink, X, Receipt, HeartPulse, Laptop, Sparkles, Plus, AlertTriangle, Wrench } from "lucide-react";
+import { Pencil, Trash, Download, Camera, ImagePlus, Eye, Trash2, FileText, ExternalLink, X, Receipt, HeartPulse, Laptop, Sparkles, Plus, AlertTriangle, Wrench, Boxes } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -50,8 +50,6 @@ import { generateMaintenancePDF } from "@/lib/bioasset/pdf-generator";
 import { ImagePreviewDialog } from "./image-preview-dialog";
 
 import {
-  CATEGORIES,
-  EQUIPMENT_STATUSES,
   type Equipment,
   type MaintenanceRecord,
 } from "@/lib/bioasset/types";
@@ -103,27 +101,7 @@ async function compressImage(file: File, maxWidth = 1280, maxHeight = 1280, qual
   });
 }
 
-const BRAND_MODELS: Record<string, string[]> = {
-  Philips: ["IntelliVue MX400", "IntelliVue MX450", "Efficia CM100", "Epiq 7", "Sparq"],
 
-  Mindray: ["BeneVision N12", "BeneHeart D3", "PM-8000", "Resona 7", "SV300"],
-
-  Drager: ["Evita V500", "Savina 300", "Fabius Plus", "Infinity Delta"],
-
-  Zoll: ["R Series", "X Series", "AED Plus"],
-
-  "B. Braun": ["Infusomat Space", "Perfusor Space"],
-
-  Baxter: ["Sigma Spectrum", "Colleague 3 CX"],
-
-  "Puritan Bennett": ["980", "840"],
-
-  "GE Healthcare": ["CARESCAPE B450", "Vivid T8", "MAC 2000", "LOGIQ E9"],
-
-  "Nihon Kohden": ["Life Scope TR", "Cardiofax S"],
-
-  Medtronic: ["PB 980", "Lifepak 15"],
-};
 
 export function EquipmentDialog({
   equipment,
@@ -134,7 +112,20 @@ export function EquipmentDialog({
 
   trigger: ReactNode;
 }) {
-  const { db, addEquipment, updateEquipment, addMovement, locationName, isAdmin, isBiomedico, categorias, estadosEquipo } = useBio();
+  const {
+    db,
+    addEquipment,
+    updateEquipment,
+    addMovement,
+    locationName,
+    isAdmin,
+    isBiomedico,
+    categorias,
+    estadosEquipo,
+    clasesActivo,
+    matchesUserSede,
+    resolveEquipmentClase,
+  } = useBio();
 
   const [open, setOpen] = useState(false);
 
@@ -144,10 +135,54 @@ export function EquipmentDialog({
 
   const activeLocations = db.locations.filter((l) => l.activo);
 
-  const defaultClase = (equipment?.claseActivo ?? (equipment?.codigo?.startsWith("TI-") ? "Tecnologico" : "Biomedico")) as "Biomedico" | "Tecnologico";
-  const defaultCodigo = equipment?.codigo ?? (defaultClase === "Tecnologico" 
-    ? `TI-${String(db.equipment.filter(e => e.codigo?.startsWith("TI-")).length + 1).padStart(3, "0")}`
-    : `BM-${String(db.equipment.filter(e => !e.codigo?.startsWith("TI-")).length + 1).padStart(3, "0")}`);
+  const clasesDisponibles = useMemo(() => {
+    return (clasesActivo || []).filter((c) => c.activo);
+  }, [clasesActivo]);
+
+  const getNextCodigoForClase = useCallback((claseValor: string) => {
+    const targetClase = clasesDisponibles.find((c) => c.valor === claseValor) || clasesDisponibles[0];
+    const prefix = (
+      targetClase?.prefijo ||
+      (claseValor.toLowerCase().includes("tecnol")
+        ? "TI"
+        : claseValor.toLowerCase().includes("mobil")
+        ? "MO"
+        : claseValor.toLowerCase().includes("inst")
+        ? "IN"
+        : "BM")
+    ).toUpperCase();
+
+    const prefixWithDash = `${prefix}-`;
+
+    const existingNumbers = (db.equipment || [])
+      .map((e) => {
+        const cod = (e.codigo || "").trim().toUpperCase();
+        if (cod.startsWith(prefixWithDash)) {
+          const num = parseInt(cod.replace(prefixWithDash, ""), 10);
+          return isNaN(num) ? 0 : num;
+        }
+        return 0;
+      })
+      .filter((n) => n > 0);
+
+    let nextNumber = 1;
+    if (existingNumbers.length > 0) {
+      nextNumber = Math.max(...existingNumbers) + 1;
+    } else if (prefix === "BM") {
+      // Si aún no hay equipos con prefijo explícito BM-, continuar con el total de equipos biomédicos existentes
+      const bmCount = (db.equipment || []).filter((e) => {
+        const c = resolveEquipmentClase(e);
+        return c.prefijo === "BM" || !e.codigo?.toUpperCase().startsWith("TI-");
+      }).length;
+      nextNumber = Math.max(bmCount + 1, 1);
+    }
+
+    return `${prefix}-${String(nextNumber).padStart(3, "0")}`;
+  }, [clasesDisponibles, db.equipment, resolveEquipmentClase]);
+
+  const defaultClaseObj = equipment ? resolveEquipmentClase(equipment) : (clasesDisponibles[0] || { valor: "Equipo Biomédico", prefijo: "BM" });
+  const defaultClase = defaultClaseObj.valor;
+  const defaultCodigo = equipment?.codigo ?? getNextCodigoForClase(defaultClase);
 
   const [form, setForm] = useState({
     claseActivo: defaultClase,
@@ -165,10 +200,9 @@ export function EquipmentDialog({
 
   useEffect(() => {
     if (open) {
-      const openClase = (equipment?.claseActivo ?? (equipment?.codigo?.startsWith("TI-") ? "Tecnologico" : "Biomedico")) as "Biomedico" | "Tecnologico";
-      const openCodigo = equipment?.codigo ?? (openClase === "Tecnologico"
-        ? `TI-${String(db.equipment.filter(e => e.codigo?.startsWith("TI-")).length + 1).padStart(3, "0")}`
-        : `BM-${String(db.equipment.filter(e => !e.codigo?.startsWith("TI-")).length + 1).padStart(3, "0")}`);
+      const openClaseObj = equipment ? resolveEquipmentClase(equipment) : (clasesDisponibles[0] || { valor: "Equipo Biomédico", prefijo: "BM" });
+      const openClase = openClaseObj.valor;
+      const openCodigo = equipment?.codigo ?? getNextCodigoForClase(openClase);
 
       setForm({
         claseActivo: openClase,
@@ -184,7 +218,7 @@ export function EquipmentDialog({
         proximoMantenimiento: equipment?.proximoMantenimiento ?? inDays(180),
       });
     }
-  }, [open, equipment, db.equipment.length, activeLocations[0]?.id]);
+  }, [open, equipment]);
 
   const set = (k: keyof typeof form, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -198,6 +232,9 @@ export function EquipmentDialog({
         const diffs: string[] = [];
         if (form.nombre?.trim() !== (equipment.nombre || "").trim()) {
           diffs.push(`Nombre: "${equipment.nombre || ""}" → "${form.nombre}"`);
+        }
+        if (form.claseActivo !== equipment.claseActivo) {
+          diffs.push(`Clase de activo: "${equipment.claseActivo || "Sin clase"}" → "${form.claseActivo}"`);
         }
         if (form.marca?.trim() !== (equipment.marca || "").trim()) {
           diffs.push(`Marca: "${equipment.marca || ""}" → "${form.marca}"`);
@@ -302,63 +339,90 @@ export function EquipmentDialog({
               setConfirm(true);
             }}
           >
-            {/* SUGERENCIA 6: Códigos patrimoniales distintos para Tecnológicos y Biomédicos */}
+            {/* Clase de Activo Patrimonial */}
             <div className="space-y-1.5 sm:col-span-2">
               <Label className="text-xs font-semibold">Clase de Activo Patrimonial</Label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    set("claseActivo", "Biomedico");
-                    if (!equipment) {
-                      const count = db.equipment.filter((e) => !e.codigo?.startsWith("TI-")).length + 1;
-                      set("codigo", `BM-${String(count).padStart(3, "0")}`);
-                      set("categoria", categorias[0] || "Diagnóstico por imagen");
-                    }
-                  }}
-                  className={`flex items-center justify-center gap-2 p-2.5 rounded-lg border text-xs font-medium cursor-pointer transition-all ${
-                    form.claseActivo === "Biomedico"
-                      ? "bg-primary text-primary-foreground border-primary shadow-xs"
-                      : "bg-card hover:bg-muted/60 text-muted-foreground border-border"
-                  }`}
-                >
-                  <HeartPulse className="size-4" />
-                  <span>Equipo Biomédico (BM-)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    set("claseActivo", "Tecnologico");
-                    if (!equipment) {
-                      const count = db.equipment.filter((e) => e.codigo?.startsWith("TI-")).length + 1;
-                      set("codigo", `TI-${String(count).padStart(3, "0")}`);
-                      set("categoria", "Tecnológico / TI");
-                    }
-                  }}
-                  className={`flex items-center justify-center gap-2 p-2.5 rounded-lg border text-xs font-medium cursor-pointer transition-all ${
-                    form.claseActivo === "Tecnologico"
-                      ? "bg-primary text-primary-foreground border-primary shadow-xs"
-                      : "bg-card hover:bg-muted/60 text-muted-foreground border-border"
-                  }`}
-                >
-                  <Laptop className="size-4" />
-                  <span>Equipo Tecnológico / TI (TI-)</span>
-                </button>
+              <div className="grid gap-2.5 grid-cols-1 sm:grid-cols-2">
+                {clasesDisponibles.map((claseItem) => {
+                  const isSelected =
+                    form.claseActivo === claseItem.valor ||
+                    (form.claseActivo === "Biomedico" && claseItem.valor === "Equipo Biomédico") ||
+                    (form.claseActivo === "Tecnologico" && claseItem.valor === "Equipo Tecnológico / TI") ||
+                    (form.claseActivo === "Mobiliario" && claseItem.valor === "Mobiliario") ||
+                    (form.claseActivo === "Instrumental" && claseItem.valor === "Instrumental");
+
+                  const prefix = claseItem.prefijo || "ACT";
+
+                  return (
+                    <button
+                      key={claseItem.id || claseItem.valor}
+                      type="button"
+                      onClick={() => {
+                        const nextCod = getNextCodigoForClase(claseItem.valor);
+                        setForm((prev) => ({
+                          ...prev,
+                          claseActivo: claseItem.valor,
+                          codigo: equipment ? prev.codigo : nextCod,
+                        }));
+                      }}
+                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border text-xs cursor-pointer transition-all ${
+                        isSelected
+                          ? "bg-primary text-primary-foreground border-primary shadow-xs font-semibold"
+                          : "bg-card hover:bg-muted/60 text-muted-foreground border-border hover:text-foreground"
+                      }`}
+                      title={claseItem.descripcion || `${claseItem.valor} (${prefix}-)`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {claseItem.prefijo === "TI" ? (
+                          <Laptop className="size-4 shrink-0" />
+                        ) : claseItem.prefijo === "MO" ? (
+                          <Boxes className="size-4 shrink-0" />
+                        ) : claseItem.prefijo === "IN" ? (
+                          <Wrench className="size-4 shrink-0" />
+                        ) : (
+                          <HeartPulse className="size-4 shrink-0" />
+                        )}
+                        <span className="truncate text-left font-medium">
+                          {claseItem.valor}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded shrink-0 border ${
+                          isSelected
+                            ? "bg-primary-foreground/20 text-primary-foreground border-primary-foreground/30"
+                            : "bg-muted text-foreground border-border"
+                        }`}
+                      >
+                        {prefix}-
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="codigo">Código patrimonial</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="codigo">Código patrimonial</Label>
+                {!equipment && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-primary"
+                    onClick={() => set("codigo", getNextCodigoForClase(form.claseActivo))}
+                  >
+                    <Sparkles className="size-3 mr-1" /> Regenerar código
+                  </Button>
+                )}
+              </div>
 
               <Input
                 id="codigo"
-
                 value={form.codigo}
-
                 onChange={(e) => set("codigo", e.target.value)}
-
+                placeholder={getNextCodigoForClase(form.claseActivo)}
                 disabled={!!equipment}
-
                 required
               />
               {equipment && (
@@ -373,11 +437,8 @@ export function EquipmentDialog({
 
               <Input
                 id="nombre"
-
                 value={form.nombre}
-
                 onChange={(e) => set("nombre", e.target.value)}
-
                 required
               />
             </div>
@@ -387,7 +448,7 @@ export function EquipmentDialog({
 
               <Select value={form.categoria} onValueChange={(v) => set("categoria", v)}>
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue placeholder="Seleccione categoría" />
                 </SelectTrigger>
 
                 <SelectContent>
@@ -423,15 +484,13 @@ export function EquipmentDialog({
 
               <Select
                 value={form.marca}
-
                 onValueChange={(v) => {
                   set("marca", v);
-
                   set("modelo", "");
                 }}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="Seleccione" />
+                  <SelectValue placeholder="Seleccione marca" />
                 </SelectTrigger>
 
                 <SelectContent>
@@ -449,13 +508,13 @@ export function EquipmentDialog({
 
               <Select
                 value={form.modelo}
-
-                onValueChange={(v) => set("modelo", v)}
-
+                onValueChange={(v) => {
+                  set("modelo", v);
+                }}
                 disabled={!form.marca}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="Seleccione" />
+                  <SelectValue placeholder={form.marca ? "Seleccione modelo" : "Seleccione marca primero"} />
                 </SelectTrigger>
 
                 <SelectContent>
@@ -467,11 +526,15 @@ export function EquipmentDialog({
                     try {
                       const arr = JSON.parse(m.modelosJson) as string[];
 
-                      return arr.map((modelo) => (
-                        <SelectItem key={modelo} value={modelo}>
-                          {modelo}
-                        </SelectItem>
-                      ));
+                      return (
+                        <>
+                          {arr.map((modelo) => (
+                            <SelectItem key={modelo} value={modelo}>
+                              {modelo}
+                            </SelectItem>
+                          ))}
+                        </>
+                      );
                     } catch {
                       return null;
                     }
@@ -587,7 +650,7 @@ export function EquipmentDialog({
             <AlertDialogTitle>Confirmar registro</AlertDialogTitle>
 
             <AlertDialogDescription>
-              Se guardará la información del equipo {form.codigo} â€” {form.nombre}.
+              Se guardará la información del equipo {form.codigo} — {form.nombre}.
             </AlertDialogDescription>
           </AlertDialogHeader>
 
@@ -711,7 +774,7 @@ export function MovementDialog({ equipoId, trigger }: { equipoId?: string; trigg
                 <SelectContent>
                   {db.equipment.map((e) => (
                     <SelectItem key={e.id} value={e.id}>
-                      {e.codigo} â€” {e.nombre}
+                      {e.codigo} — {e.nombre}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -722,7 +785,7 @@ export function MovementDialog({ equipoId, trigger }: { equipoId?: string; trigg
               <Label>Ubicación de origen</Label>
 
               <Input
-                value={db.locations.find((l) => l.id === equipo?.ubicacionId)?.nombre ?? "â€”"}
+                value={db.locations.find((l) => l.id === equipo?.ubicacionId)?.nombre ?? "—"}
 
                 readOnly
               />
@@ -1213,7 +1276,6 @@ export function MaintenanceDialog({
           origenId: targetEq.ubicacionId,
           destinoId: targetEq.ubicacionId,
           motivo: traceMotivo,
-          usuarioId: user?.id || form.biomedicoId || "",
           fecha: new Date().toISOString(),
         }).catch(() => {});
       }
@@ -1346,7 +1408,7 @@ export function MaintenanceDialog({
               <div className="space-y-2 sm:col-span-2 p-3 rounded-lg border border-primary/30 bg-primary/5">
                 <Label className="flex items-center gap-1.5 text-xs font-semibold">
                   <Wrench className="size-3.5 text-primary" />
-                  Incidencia / Avería que atiende (QA-059)
+                  Incidencia / Avería que atiende
                 </Label>
                 <Select
                   value={form.incidenciaId || "ninguna"}
@@ -1878,7 +1940,7 @@ export function MaintenanceDialog({
                     )
                   }
 
-                  className="mr-auto text-red-600 border-red-200 hover:bg-red-50"
+                  className="mr-auto text-destructive border-destructive/30 hover:bg-destructive/10 dark:text-red-400 dark:border-red-900/50"
                 >
                   <Download className="w-4 h-4 mr-2" />
                   Descargar Informe PDF
@@ -2182,7 +2244,6 @@ export function IncidentDialog({ equipoId, trigger }: { equipoId?: string; trigg
           origenId: targetEquipo.ubicacionId,
           destinoId: targetEquipo.ubicacionId,
           motivo: `Cambio a 'Fuera de servicio' por falla reportada (${fechaOcurrencia}): ${incidentTitle.trim()}`,
-          usuarioId: user?.id || "",
           fecha: new Date().toISOString(),
         }).catch(() => {});
       }
@@ -2231,13 +2292,13 @@ export function IncidentDialog({ equipoId, trigger }: { equipoId?: string; trigg
             ) : (
               <div className="rounded-md bg-muted/50 p-3 text-sm">
                 <span className="text-xs text-muted-foreground block">Equipo seleccionado:</span>
-                <span className="font-semibold text-yellow-500">{targetEquipo?.codigo}</span> —{" "}
+                <span className="font-semibold text-amber-700 dark:text-amber-400">{targetEquipo?.codigo}</span> —{" "}
                 {targetEquipo?.nombre}
               </div>
             )}
 
             <div className="grid gap-2">
-              <Label htmlFor="inc-fecha-ocurrencia">Fecha y hora de ocurrencia (QA-059)</Label>
+              <Label htmlFor="inc-fecha-ocurrencia">Fecha y hora de ocurrencia</Label>
               <Input
                 id="inc-fecha-ocurrencia"
                 type="datetime-local"

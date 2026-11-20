@@ -173,130 +173,209 @@ function IncidenciasPage() {
         </CardContent>
       </Card>
 
-      <Card className="shadow-[var(--shadow-card)] mt-4">
+      <Card className="shadow-[var(--shadow-card)] mt-4 overflow-hidden">
         <CardContent className="p-0">
-          <Table className="min-w-[700px]">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Equipo</TableHead>
-                <TableHead>Ubicación</TableHead>
-                <TableHead>Problema Reportado</TableHead>
-                <TableHead>Estado</TableHead>
-                <TableHead className="text-right">Acciones</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-center py-10 text-muted-foreground">
-                    <div className="flex flex-col items-center justify-center gap-2">
-                      <AlertCircle className="size-8 text-muted-foreground/50" />
-                      <p className="font-medium">No se encontraron incidencias.</p>
-                      {hasActiveFilters && (
-                        <p className="text-xs">Prueba ajustando los filtros de búsqueda.</p>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                pagedRows.map((i) => {
-                  const e = db.equipment.find((x) => x.id === i.activoId);
-                  const isCerrada = i.estado?.toLowerCase().startsWith("cerrad") || i.estado === "Resuelta";
-                  const isAbierta = i.estado?.toLowerCase() === "abierta";
-                  const isRevision = i.estado?.toLowerCase().includes("revision");
+          {/* Vista Móvil: Tarjetas responsivas (pantallas < md) */}
+          <div className="md:hidden divide-y divide-border">
+            {rows.length === 0 ? (
+              <div className="py-10 px-4 text-center text-muted-foreground space-y-2">
+                <AlertCircle className="size-8 mx-auto text-muted-foreground/50" />
+                <p className="font-medium">No se encontraron incidencias.</p>
+                {hasActiveFilters && <p className="text-xs">Prueba ajustando los filtros de búsqueda.</p>}
+              </div>
+            ) : (
+              pagedRows.map((i) => {
+                const targetActivoId = i.activoId || (i as any).activo_id;
+                const e = db.equipment.find((x) => x.id === targetActivoId);
+                const isCerrada = i.estado?.toLowerCase().startsWith("cerrad") || i.estado === "Resuelta";
+                const isAbierta = i.estado?.toLowerCase() === "abierta";
 
-                  let rowBgClass = "hover:bg-muted/50 transition-colors";
-                  if (isCerrada) {
-                    rowBgClass = "bg-muted/10 opacity-75 hover:opacity-100 hover:bg-muted/30 transition-all";
-                  } else if (isAbierta) {
-                    rowBgClass = "bg-rose-500/[0.03] hover:bg-rose-500/[0.06] transition-colors";
-                  } else if (isRevision) {
-                    rowBgClass = "bg-primary/[0.03] hover:bg-primary/[0.06] transition-colors";
-                  }
-
-                  return (
-                    <TableRow key={i.id} className={rowBgClass}>
-                      <TableCell
-                        className={cn(
-                          "pl-3 transition-colors",
-                          isAbierta
-                            ? "border-l-4 border-l-rose-500"
-                            : isRevision
-                            ? "border-l-4 border-l-primary"
-                            : "border-l-4 border-l-transparent"
-                        )}
-                      >
-                        <div className="flex flex-col">
-                          {e && e.id ? (
-                            <Link
-                              to="/equipos/$id"
-                              params={{ id: encryptUrlParam(e.id) }}
-                              className="font-semibold text-amber-600 dark:text-amber-400 hover:underline"
-                            >
-                              {e.codigo}
-                            </Link>
-                          ) : (
-                            <span className="font-semibold text-muted-foreground">
-                              {e?.codigo || i.activoId?.substring(0, 8) || "N/A"}
-                            </span>
-                          )}
-                          <span className="text-xs text-muted-foreground">{e?.nombre || ""}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground whitespace-nowrap">
-                        {e ? locationName(e.ubicacionId) : "N/A"}
-                      </TableCell>
-                      <TableCell className="max-w-md">
-                        <span className="text-sm font-medium">{i.titulo}</span>
-                        {i.fechaOcurrencia && (
-                          <span className="text-[11px] text-muted-foreground block mt-0.5">
-                            Ocurrió el: {formatDateTime(i.fechaOcurrencia)}
+                return (
+                  <div key={i.id} className="p-4 space-y-2.5 bg-card hover:bg-muted/30 transition-colors">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        {e && e.id ? (
+                          <Link
+                            to="/equipos/$id"
+                            params={{ id: encryptUrlParam(e.id) }}
+                            className="font-bold text-sm text-amber-600 dark:text-amber-400 hover:underline"
+                          >
+                            {e.codigo}
+                          </Link>
+                        ) : (
+                          <span className="font-semibold text-sm text-muted-foreground">
+                            {e?.codigo || targetActivoId?.substring(0, 8) || "N/A"}
                           </span>
                         )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col gap-1 items-start">
-                          <Badge
-                            variant="outline"
-                            className={
-                              i.estado === "Abierta"
-                                ? "bg-destructive/15 text-destructive border-destructive/30 font-semibold"
-                                : i.estado === "En revision"
-                                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold"
-                                  : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-semibold"
-                            }
-                          >
-                            {i.estado}
-                          </Badge>
-                          {(db.maintenance || []).some((m) => m.incidenciaId === i.id) && (
-                            <Link to="/mantenimiento">
-                              <Badge variant="secondary" className="text-[10px] hover:underline">
-                                Mantenimiento vinculado
-                              </Badge>
-                            </Link>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {canEdit("mantenimiento") && i.estado !== "Cerrada" && e && (
-                          <MaintenanceDialog
-                            equipoId={e.id}
-                            incidenciaId={i.id}
-                            trigger={
-                              <Button size="sm" variant="outline" className="gap-1.5 h-8">
-                                <Wrench className="size-3.5 text-primary" />
-                                Atender / Reparar
-                              </Button>
-                            }
-                          />
+                        <p className="text-xs text-muted-foreground">{e?.nombre || ""}</p>
+                      </div>
+                      <Badge
+                        variant="outline"
+                        className={
+                          i.estado === "Abierta"
+                            ? "bg-destructive/15 text-destructive border-destructive/30 font-semibold text-[11px]"
+                            : i.estado === "En revision"
+                              ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold text-[11px]"
+                              : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-semibold text-[11px]"
+                        }
+                      >
+                        {i.estado}
+                      </Badge>
+                    </div>
+
+                    <p className="text-xs font-medium text-foreground">{i.titulo}</p>
+
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground pt-1 border-t border-border/40">
+                      <span>Ubicación: <strong className="text-foreground">{e ? locationName(e.ubicacionId) : "N/A"}</strong></span>
+                      {i.fechaOcurrencia && <span>Ocurrió: {formatDateTime(i.fechaOcurrencia)}</span>}
+                    </div>
+
+                    {canEdit("mantenimiento") && i.estado !== "Cerrada" && e && (
+                      <div className="pt-2 flex justify-end">
+                        <MaintenanceDialog
+                          equipoId={e.id}
+                          incidenciaId={i.id}
+                          trigger={
+                            <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs">
+                              <Wrench className="size-3.5 text-primary" />
+                              Atender / Reparar
+                            </Button>
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Vista Desktop / Tablet: Tabla Completa (md:block) */}
+          <div className="hidden md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Equipo</TableHead>
+                  <TableHead>Ubicación</TableHead>
+                  <TableHead>Problema Reportado</TableHead>
+                  <TableHead>Estado</TableHead>
+                  <TableHead className="text-right">Acciones</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center py-10 text-muted-foreground">
+                      <div className="flex flex-col items-center justify-center gap-2">
+                        <AlertCircle className="size-8 text-muted-foreground/50" />
+                        <p className="font-medium">No se encontraron incidencias.</p>
+                        {hasActiveFilters && (
+                          <p className="text-xs">Prueba ajustando los filtros de búsqueda.</p>
                         )}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  pagedRows.map((i) => {
+                    const targetActivoId = i.activoId || (i as any).activo_id;
+                    const e = db.equipment.find((x) => x.id === targetActivoId);
+                    const isCerrada = i.estado?.toLowerCase().startsWith("cerrad") || i.estado === "Resuelta";
+                    const isAbierta = i.estado?.toLowerCase() === "abierta";
+                    const isRevision = i.estado?.toLowerCase().includes("revision");
+
+                    let rowBgClass = "hover:bg-muted/50 transition-colors";
+                    if (isCerrada) {
+                      rowBgClass = "bg-muted/10 opacity-75 hover:opacity-100 hover:bg-muted/30 transition-all";
+                    } else if (isAbierta) {
+                      rowBgClass = "bg-rose-500/[0.03] hover:bg-rose-500/[0.06] transition-colors";
+                    } else if (isRevision) {
+                      rowBgClass = "bg-primary/[0.03] hover:bg-primary/[0.06] transition-colors";
+                    }
+
+                    return (
+                      <TableRow key={i.id} className={rowBgClass}>
+                        <TableCell
+                          className={cn(
+                            "pl-3 transition-colors",
+                            isAbierta
+                              ? "border-l-4 border-l-rose-500"
+                              : isRevision
+                              ? "border-l-4 border-l-primary"
+                              : "border-l-4 border-l-transparent"
+                          )}
+                        >
+                          <div className="flex flex-col">
+                            {e && e.id ? (
+                              <Link
+                                to="/equipos/$id"
+                                params={{ id: encryptUrlParam(e.id) }}
+                                className="font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                              >
+                                {e.codigo}
+                              </Link>
+                            ) : (
+                              <span className="font-semibold text-muted-foreground">
+                                {e?.codigo || targetActivoId?.substring(0, 8) || "N/A"}
+                              </span>
+                            )}
+                            <span className="text-xs text-muted-foreground">{e?.nombre || ""}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground whitespace-nowrap">
+                          {e ? locationName(e.ubicacionId) : "N/A"}
+                        </TableCell>
+                        <TableCell className="max-w-md">
+                          <span className="text-sm font-medium">{i.titulo}</span>
+                          {i.fechaOcurrencia && (
+                            <span className="text-[11px] text-muted-foreground block mt-0.5">
+                              Ocurrió el: {formatDateTime(i.fechaOcurrencia)}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-col gap-1 items-start">
+                            <Badge
+                              variant="outline"
+                              className={
+                                i.estado === "Abierta"
+                                  ? "bg-destructive/15 text-destructive border-destructive/30 font-semibold"
+                                  : i.estado === "En revision"
+                                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold"
+                                    : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-semibold"
+                              }
+                            >
+                              {i.estado}
+                            </Badge>
+                            {(db.maintenance || []).some((m) => m.incidenciaId === i.id) && (
+                              <Link to="/mantenimiento">
+                                <Badge variant="secondary" className="text-[10px] hover:underline">
+                                  Mantenimiento vinculado
+                                </Badge>
+                              </Link>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {canEdit("mantenimiento") && i.estado !== "Cerrada" && e && (
+                            <MaintenanceDialog
+                              equipoId={e.id}
+                              incidenciaId={i.id}
+                              trigger={
+                                <Button size="sm" variant="outline" className="gap-1.5 h-8">
+                                  <Wrench className="size-3.5 text-primary" />
+                                  Atender / Reparar
+                                </Button>
+                              }
+                            />
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
 
           {/* Barra de Paginación (Máximo 10 registros por página) */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3.5 border-t bg-card/60">

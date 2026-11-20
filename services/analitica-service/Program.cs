@@ -52,7 +52,10 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddCors();
 
 
-builder.Services.AddDbContext<AnaliticaDb>(o => o.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
+builder.Services.AddDbContext<AnaliticaDb>(o => o.UseSqlServer(
+    builder.Configuration.GetConnectionString("Default"),
+    sqlOpts => sqlOpts.EnableRetryOnFailure(5, TimeSpan.FromSeconds(10), null)
+));
 
 
 
@@ -107,7 +110,7 @@ app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-app.MapGet("/metricas", [Authorize] async (AnaliticaDb db) => Results.Ok(new { metricas = await db.Metricas.ToListAsync() }));
+app.MapGet("/metricas", [Authorize(Roles = "admin,biomedico,auditor")] async (AnaliticaDb db) => Results.Ok(new { metricas = await db.Metricas.ToListAsync() }));
 
 
 
@@ -183,86 +186,60 @@ public class Metrica {
 
 
 public class RabbitMqListener : BackgroundService {
-
-
     private readonly IServiceProvider _sp;
-
-
-    private IConnection _connection;
-
-
-    private IModel _channel;
-
-
+    private IConnection? _connection;
+    private IModel? _channel;
     public RabbitMqListener(IServiceProvider sp) { _sp = sp; }
-
-
     
-
-
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) {
-
-
-        try {
-
-
-            var factory = new ConnectionFactory() { HostName = "rabbitmq" };
-
-
-            _connection = factory.CreateConnection();
-
-
-            _channel = _connection.CreateModel();
-
-
-            
-
-
-            var queues = new[] { "activos_q", "mantenimientos_q", "movimientos_q" };
-
-
-            foreach(var q in queues) {
-
-
-                _channel.QueueDeclare(queue: q, durable: false, exclusive: false, autoDelete: false, arguments: null);
-
-
-                var consumer = new EventingBasicConsumer(_channel);
-
-
-                consumer.Received += (model, ea) => {
-
-
-                    var body = ea.Body.ToArray();
-
-
-                    var message = Encoding.UTF8.GetString(body);
-
-
-                    ProcessMessage(q, message);
-
-
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
+        while (!stoppingToken.IsCancellationRequested) {
+            try {
+                var factory = new ConnectionFactory() { 
+                    HostName = Environment.GetEnvironmentVariable("RABBITMQ_HOST") ?? "rabbitmq",
+                    AutomaticRecoveryEnabled = true,
+                    NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
                 };
-
-
-                _channel.BasicConsume(queue: q, autoAck: true, consumer: consumer);
-
-
+                _connection = factory.CreateConnection();
+                _channel = _connection.CreateModel();
+                
+                var queues = new[] { "activos_q", "mantenimientos_q", "movimientos_q" };
+                foreach(var q in queues) {
+                    _channel.QueueDeclare(queue: q, durable: false, exclusive: false, autoDelete: false, arguments: null);
+                    var consumer = new EventingBasicConsumer(_channel);
+                    consumer.Received += (model, ea) => {
+                        try {
+                            var body = ea.Body.ToArray();
+                            var message = Encoding.UTF8.GetString(body);
+                            ProcessMessage(q, message);
+                            _channel?.BasicAck(ea.DeliveryTag, multiple: false);
+                        } catch (Exception ex) {
+                            Console.WriteLine($"[RabbitMQ Analítica Process Error]: {ex.Message}");
+                            try {
+                                _channel?.BasicNack(ea.DeliveryTag, multiple: false, requeue: false);
+                            } catch {}
+                        }
+                    };
+                    _channel.BasicConsume(queue: q, autoAck: false, consumer: consumer);
+                }
+                Console.WriteLine("[RabbitMQ Analítica] Listener conectado y escuchando colas exitosamente.");
+                break;
+            } catch (Exception e) {
+                Console.WriteLine($"[RabbitMQ Analítica Listener Init]: Reintentando conexión con RabbitMQ... ({e.Message})");
+                try {
+                    await Task.Delay(5000, stoppingToken);
+                } catch (TaskCanceledException) {
+                    break;
+                }
             }
-
-
-        } catch (Exception e) {
-
-
-            Console.WriteLine($"RabbitMQ Listener Error: {e.Message}");
-
-
         }
 
-
-        return Task.CompletedTask;
-
-
+        while (!stoppingToken.IsCancellationRequested) {
+            try {
+                await Task.Delay(10000, stoppingToken);
+            } catch (TaskCanceledException) {
+                break;
+            }
+        }
     }
 
 

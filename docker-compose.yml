@@ -2,6 +2,7 @@ version: "3.8"
 services:
   gateway:
     image: nginx:alpine
+    restart: on-failure
     ports:
       - "8080:80"
     volumes:
@@ -15,52 +16,84 @@ services:
 
   auth-service:
     build: ./services/auth-service
+    restart: on-failure
     ports:
       - "3001:3000"
     environment:
       - PORT=3000
+      - ConnectionStrings__Default=Server=sqlserver;Database=bioasset;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;
+      - Jwt__Secret=${JWT_SECRET:-supersecretkey12345678901234567890}
       - SENDGRID_API_KEY=${SENDGRID_API_KEY}
       - RESEND_API_KEY=${RESEND_API_KEY}
       - FRONTEND_URL=https://creo-bioasset-one.vercel.app
+    depends_on:
+      - sqlserver
+      - rabbitmq
 
   inventario-service:
     build: ./services/inventario-service
+    restart: on-failure
     ports:
       - "3002:3000"
     environment:
       - PORT=3000
+      - ConnectionStrings__Default=Server=sqlserver;Database=bioasset;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;
+      - Jwt__Secret=${JWT_SECRET:-supersecretkey12345678901234567890}
+      - FRONTEND_URL=https://creo-bioasset-one.vercel.app
+    depends_on:
+      - sqlserver
+      - rabbitmq
 
   mantenimiento-service:
     build: ./services/mantenimiento-service
+    restart: on-failure
     ports:
       - "3003:3000"
     environment:
       - PORT=3000
+      - ConnectionStrings__Default=Server=sqlserver;Database=bioasset;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;
+      - Jwt__Secret=${JWT_SECRET:-supersecretkey12345678901234567890}
     volumes:
       - mantenimiento_uploads:/app/uploads
+    depends_on:
+      - sqlserver
+      - rabbitmq
 
   alertas-service:
     build: ./services/alertas-service
+    restart: on-failure
     ports:
       - "3004:3000"
     environment:
       - PORT=3000
+      - ConnectionStrings__Default=Server=sqlserver;Database=bioasset;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;
+      - Jwt__Secret=${JWT_SECRET:-supersecretkey12345678901234567890}
       - SENDGRID_API_KEY=${SENDGRID_API_KEY}
       - RESEND_API_KEY=${RESEND_API_KEY}
       - FRONTEND_URL=https://creo-bioasset-one.vercel.app
+    depends_on:
+      - sqlserver
+      - rabbitmq
 
   analitica-service:
     build: ./services/analitica-service
+    restart: on-failure
     ports:
       - "3005:3000"
     environment:
       - PORT=3000
+      - ConnectionStrings__Default=Server=sqlserver;Database=bioasset;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;
+      - Jwt__Secret=${JWT_SECRET:-supersecretkey12345678901234567890}
+    depends_on:
+      - sqlserver
+      - rabbitmq
 
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: always
     environment:
       - ACCEPT_EULA=Y
-      - MSSQL_SA_PASSWORD=Your_password123
+      - MSSQL_SA_PASSWORD=${MSSQL_SA_PASSWORD:-Your_password123}
     ports:
       - "1433:1433"
     volumes:
@@ -68,6 +101,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:3-management-alpine
+    restart: on-failure
     ports:
       - "5672:5672"
       - "15672:15672"

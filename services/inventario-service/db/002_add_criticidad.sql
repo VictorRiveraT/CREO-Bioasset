@@ -1,1 +1,4 @@
-ALTER TABLE inventario.activos ADD COLUMN criticidad VARCHAR(50) DEFAULT 'Media';
+IF COL_LENGTH('[inventario].[Activos]', 'Criticidad') IS NULL
+BEGIN
+    ALTER TABLE [inventario].[Activos] ADD [Criticidad] NVARCHAR(50) NOT NULL DEFAULT 'Media';
+END;

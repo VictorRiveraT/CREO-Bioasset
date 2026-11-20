@@ -48,8 +48,16 @@ using System.Linq;
 
 var builder = WebApplication.CreateBuilder(args);
 
+var configuredSecret = Environment.GetEnvironmentVariable("JWT_SECRET");
+if (!string.IsNullOrEmpty(configuredSecret)) {
+    builder.Configuration["Jwt:Secret"] = configuredSecret;
+}
 
-builder.Services.AddDbContext<AuthDb>(o => o.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
+
+builder.Services.AddDbContext<AuthDb>(o => o.UseSqlServer(
+    builder.Configuration.GetConnectionString("Default"),
+    sqlOpts => sqlOpts.EnableRetryOnFailure(5, TimeSpan.FromSeconds(10), null)
+));
 
 
 builder.Services.AddCors();
@@ -87,54 +95,69 @@ var app = builder.Build();
 
 app.UseCors(b => b.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
 
-
 app.UseAuthentication();
-
-
 app.UseAuthorization();
 
-
-
-
-
-string HashPassword(string password) {
-
-
-    return BCrypt.Net.BCrypt.HashPassword(password);
-
-
-}
-
-
-
-
-
-bool VerifyPassword(string providedPassword, string hash) {
-
-
-    // Check if it's the old SHA256 base64 hash format (length 44)
-
-
-    if (hash.Length == 44 && hash.EndsWith("=")) {
-
-
-        using var sha256 = SHA256.Create();
-
-
-        var bytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(providedPassword));
-
-
-        var base64 = Convert.ToBase64String(bytes);
-
-
-        return base64 == hash;
-
-
+static List<string> GetUserAllowedSedes(HttpContext ctx) {
+    var list = new List<string>();
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    if (!string.IsNullOrEmpty(sede)) {
+        var sl = sede.Trim().ToLower();
+        list.Add(sl);
+        if (sl == "surco") list.Add("santiago de surco");
+        if (sl == "santiago de surco") list.Add("surco");
     }
-
-
-    return BCrypt.Net.BCrypt.Verify(providedPassword, hash);
+    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+    if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+        var today = DateTime.UtcNow.AddHours(-5).Date;
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+            if (temp != null) {
+                foreach (var s in temp) {
+                    var sl = s.Trim().ToLower();
+                    list.Add(sl);
+                    if (sl == "surco") list.Add("santiago de surco");
+                    if (sl == "santiago de surco") list.Add("surco");
+                }
+            }
+        } catch {}
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+            foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                    bool expired = false;
+                    if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
+                        if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
+                            expired = true;
+                        }
+                    }
+                    if (!expired) {
+                        var sl = s.GetString()!.Trim().ToLower();
+                        list.Add(sl);
+                        if (sl == "surco") list.Add("santiago de surco");
+                        if (sl == "santiago de surco") list.Add("surco");
+                    }
+                }
+            }
+        } catch {}
+    }
+    return list.Distinct().ToList();
 }
+
+static bool IsUserGlobal(HttpContext ctx) {
+    var sede = ctx.User.FindFirst("sede")?.Value;
+    var rol = (ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "").Trim().ToLower();
+    bool isAdmin = rol == "admin" || rol == "administrador";
+    return isAdmin && (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas"));
+}
+
+
+
+
+
+string HashPassword(string password) => PasswordSecurity.Hash(password);
+bool CheckPasswordWithLegacy(string providedPassword, string hash, out bool isLegacyHash) => PasswordSecurity.Verify(providedPassword, hash, out isLegacyHash);
+bool VerifyPassword(string providedPassword, string hash) => PasswordSecurity.Verify(providedPassword, hash);
 
 string GenerateResetToken(string email, string secret, int minutes = 1440) {
     var tokenHandler = new JwtSecurityTokenHandler();
@@ -216,7 +239,17 @@ app.MapPost("/login", async (LoginDto req, AuthDb db) => {
     if(user == null) return Results.BadRequest(new { error = "Correo no registrado" });
 
 
-    if(!VerifyPassword(req.password, user.Password)) return Results.BadRequest(new { error = "Contraseña incorrecta" });
+    if(!CheckPasswordWithLegacy(req.password, user.Password, out bool isLegacyHash)) return Results.BadRequest(new { error = "Contraseña incorrecta" });
+
+    // Migración automática transparente: Si el usuario tenía hash legacy SHA256, se actualiza a BCrypt
+    if (isLegacyHash) {
+        try {
+            user.Password = HashPassword(req.password);
+            await db.SaveChangesAsync();
+        } catch (Exception ex) {
+            Console.WriteLine($"[Auth] Error al migrar contraseña a BCrypt: {ex.Message}");
+        }
+    }
 
 
     if(!user.Activo) return Results.BadRequest(new { error = "Cuenta inactiva" });
@@ -481,19 +514,50 @@ app.MapGet("/me", [Authorize] (HttpContext ctx, AuthDb db) => {
 
 
 app.MapGet("/usuarios", [Authorize] async (AuthDb db, HttpContext ctx) => {
-    var all = await db.Usuarios.Select(u => new { 
-        id = u.Id, 
-        nombre = u.Nombre, 
-        email = u.Email, 
-        rol = u.Rol, 
-        activo = u.Activo, 
-        permisos = u.Permisos, 
-        sede = u.Sede, 
-        accesoHasta = u.AccesoHasta, 
-        sedeTemporal = u.SedeTemporal, 
-        sedeTemporalHasta = u.SedeTemporalHasta 
-    }).ToListAsync();
-    return Results.Ok(new { usuarios = all });
+    var rol = ctx.User.FindFirst(ClaimTypes.Role)?.Value?.ToLower() ?? "";
+    bool isGlobal = IsUserGlobal(ctx);
+    var allowedSedes = GetUserAllowedSedes(ctx);
+
+    if (rol == "admin" || rol == "auditor") {
+        var q = db.Usuarios.AsQueryable();
+        if (!isGlobal) {
+            q = q.Where(u => u.Sede != null && allowedSedes.Contains(u.Sede.Trim().ToLower()));
+        }
+
+        var all = await q.Select(u => new { 
+            id = u.Id, 
+            nombre = u.Nombre, 
+            email = u.Email, 
+            rol = u.Rol, 
+            activo = u.Activo, 
+            permisos = u.Permisos, 
+            sede = u.Sede, 
+            accesoHasta = u.AccesoHasta, 
+            sedeTemporal = u.SedeTemporal, 
+            sedeTemporalHasta = u.SedeTemporalHasta 
+        }).ToListAsync();
+        return Results.Ok(new { usuarios = all });
+    } else {
+        // Staff/asistencial/biomedico: return active staff from their own authorized sedes with sanitized fields (no sensitive permissions/email)
+        var q = db.Usuarios.Where(u => u.Activo);
+        if (!isGlobal) {
+            q = q.Where(u => u.Sede != null && allowedSedes.Contains(u.Sede.Trim().ToLower()));
+        }
+
+        var sanitized = await q.Select(u => new { 
+            id = u.Id, 
+            nombre = u.Nombre, 
+            email = "", 
+            rol = u.Rol, 
+            activo = u.Activo, 
+            permisos = "{}", 
+            sede = u.Sede, 
+            accesoHasta = (DateTime?)null, 
+            sedeTemporal = "[]", 
+            sedeTemporalHasta = (DateTime?)null 
+        }).ToListAsync();
+        return Results.Ok(new { usuarios = sanitized });
+    }
 });
 
 app.MapPost("/usuarios", [Authorize(Roles="admin")] async (UsuarioDto req, AuthDb db, HttpContext ctx) => {
@@ -673,28 +737,24 @@ app.MapPut("/usuarios/{id}/toggle", [Authorize(Roles = "admin")] async (Guid id,
         return Results.BadRequest(new { error = "No puedes desactivar tu propia cuenta de administrador." });
     }
 
-
     var user = await db.Usuarios.FindAsync(id);
-
-
     if(user != null) {
+        bool isCallerGlobal = IsUserGlobal(ctx);
+        var allowedSedes = GetUserAllowedSedes(ctx);
+        bool isTargetGlobal = string.IsNullOrEmpty(user.Sede) || user.Sede == "Todas" || user.Sede.ToLower().Contains("todas");
 
-
-        if(user.Email == "victor.rivera@upch.pe") return Results.Forbid();
-
+        if (isTargetGlobal && user.Rol == "admin" && !isCallerGlobal) {
+            return Results.Forbid();
+        }
+        if (!isCallerGlobal && (user.Sede != null && !allowedSedes.Contains(user.Sede.Trim().ToLower()))) {
+            return Results.Forbid();
+        }
 
         user.Activo = !user.Activo;
-
-
         await db.SaveChangesAsync();
-
-
     }
 
-
     return Results.Ok();
-
-
 });
 
 
@@ -711,6 +771,13 @@ app.MapPost("/usuarios/{id}/force-reset", [Authorize(Roles="admin")] async (Guid
 
 
     if(user == null) return Results.NotFound();
+
+
+    bool isCallerGlobal = IsUserGlobal(ctx);
+    var allowedSedes = GetUserAllowedSedes(ctx);
+    if (!isCallerGlobal && (user.Sede != null && !allowedSedes.Contains(user.Sede.Trim().ToLower()))) {
+        return Results.Forbid();
+    }
 
 
     
@@ -807,8 +874,19 @@ app.MapPut("/usuarios/{id}", [Authorize(Roles="admin")] async (Guid id, UsuarioD
     if(user == null) return Results.NotFound();
 
 
-        if (req.email != user.Email && await db.Usuarios.AnyAsync(u => u.Email == req.email)) return Results.BadRequest(new { error = "El correo ya está registrado en otra cuenta" });
-if(user.Email == "victor.rivera@upch.pe" && req.email != "victor.rivera@upch.pe") return Results.Forbid(); // Protect admin email
+    if (req.email != user.Email && await db.Usuarios.AnyAsync(u => u.Email == req.email)) return Results.BadRequest(new { error = "El correo ya está registrado en otra cuenta" });
+
+    var adminSede = ctx.User.FindFirst("sede")?.Value;
+    bool isCallerGlobal = IsUserGlobal(ctx);
+    var allowedSedes = GetUserAllowedSedes(ctx);
+    bool isTargetGlobal = string.IsNullOrEmpty(user.Sede) || user.Sede == "Todas" || user.Sede.ToLower().Contains("todas");
+
+    if (isTargetGlobal && user.Rol == "admin" && !isCallerGlobal) return Results.Forbid();
+    if (!isCallerGlobal) {
+        if (user.Sede != null && !allowedSedes.Contains(user.Sede.Trim().ToLower())) return Results.Forbid();
+        if (!string.IsNullOrEmpty(req.sede) && (req.sede.Equals("Todas", StringComparison.OrdinalIgnoreCase) || !allowedSedes.Contains(req.sede.Trim().ToLower()))) return Results.Forbid();
+        if (req.rol == "admin") return Results.Forbid();
+    }
 
 
     
@@ -955,52 +1033,58 @@ using (var scope = app.Services.CreateScope()) {
     } catch (Exception ex) { Console.WriteLine("SQL ERROR: " + ex.ToString()); }
 
 
-    if(!db.Usuarios.Any()) {
-
-
-        db.Usuarios.AddRange(
-
-
-            new Usuario { Id = Guid.NewGuid(), Nombre = "Admin", Email = "victor.rivera@upch.pe", Password = HashPassword("bioasset"), Rol = "admin", Activo = true, Sede = "Todas" },
-
-
-            new Usuario { Id = Guid.NewGuid(), Nombre = "Biomedico", Email = "biomedico@bioasset.pe", Password = HashPassword("bioasset"), Rol = "biomedico", Activo = true, Sede = "Todas" },
-
-
-            new Usuario { Id = Guid.NewGuid(), Nombre = "Luis", Email = "luis.ramirez@bioasset.pe", Password = HashPassword("bioasset"), Rol = "asistencial", Activo = true, Sede = "Todas" }
-
-
-        );
-
-
+    if (!db.Usuarios.Any(u => u.Email == "admin@bioasset.pe")) {
+        db.Usuarios.Add(new Usuario { Id = Guid.NewGuid(), Nombre = "Administrador del Sistema", Email = "admin@bioasset.pe", Password = HashPassword("bioasset"), Rol = "admin", Activo = true, Sede = "Todas" });
         db.SaveChanges();
-
-
     }
-
-
+    if (!db.Usuarios.Any(u => u.Email == "biomedico@bioasset.pe")) {
+        db.Usuarios.Add(new Usuario { Id = Guid.NewGuid(), Nombre = "Ingeniero Biomédico", Email = "biomedico@bioasset.pe", Password = HashPassword("bioasset"), Rol = "biomedico", Activo = true, Sede = "Todas" });
+        db.SaveChanges();
+    }
 }
 
-
-
-
-
-app.MapDelete("/usuarios/{id}", [Authorize] async (Guid id, AuthDb db, HttpContext ctx) => {
-    var adminSede = ctx.User.FindFirst("sede")?.Value;
-    var adminRol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    
-    if (adminRol != "admin") return Results.BadRequest(new { error = "No tienes rol admin. Tu rol es: " + adminRol });
-    
-    var user = await db.Usuarios.FindAsync(id);
-    if(user == null) return Results.BadRequest(new { error = "Usuario no encontrado en la BD" });
-    
-    if(adminSede != "Todas" && user.Sede != adminSede) {
-        return Results.BadRequest(new { error = $"No autorizado. AdminSede: {adminSede}, UserSede: {user.Sede}" });
+app.MapDelete("/usuarios/{id}", [Authorize(Roles = "admin")] async (Guid id, AuthDb db, HttpContext ctx) => {
+    var callerIdStr = ctx.User.FindFirst("id")?.Value;
+    if (Guid.TryParse(callerIdStr, out var callerId) && callerId == id) {
+        return Results.BadRequest(new { error = "No puedes eliminar tu propia cuenta de administrador." });
     }
     
+    var user = await db.Usuarios.FindAsync(id);
+    if(user == null) return Results.NotFound(new { error = "Usuario no encontrado." });
+    
+    bool isCallerGlobal = IsUserGlobal(ctx);
+    var allowedSedes = GetUserAllowedSedes(ctx);
+    bool isTargetGlobal = string.IsNullOrEmpty(user.Sede) || user.Sede == "Todas" || user.Sede.ToLower().Contains("todas");
+
+    if (isTargetGlobal && !isCallerGlobal) {
+        return Results.Forbid();
+    }
+    if(!isCallerGlobal && (user.Sede != null && !allowedSedes.Contains(user.Sede.Trim().ToLower()))) {
+        return Results.Forbid();
+    }
+    
+    // Validar integridad referencial histórica (trazabilidad hospitalaria)
+    try {
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            SELECT 
+                (SELECT COUNT(1) FROM inventario.Movimientos WHERE UsuarioId = @uid) +
+                (SELECT COUNT(1) FROM mantenimiento.Mantenimientos WHERE biomedico_id = @uid) +
+                (SELECT COUNT(1) FROM mantenimiento.Incidencias WHERE usuario_id = @uid)";
+        var p = cmd.CreateParameter(); p.ParameterName = "@uid"; p.Value = id; cmd.Parameters.Add(p);
+        var totalLinks = Convert.ToInt32(await cmd.ExecuteScalarAsync());
+        if (totalLinks > 0) {
+            return Results.BadRequest(new { error = "No se puede eliminar físicamente este usuario porque posee registros históricos de trazabilidad, incidencias o mantenimientos clínicos asociados. Desactive su cuenta en su lugar para mantener la pista de auditoría hospitalaria." });
+        }
+    } catch (Exception ex) {
+        Console.WriteLine($"[Delete User Check Warning]: {ex.Message}");
+    }
+
     db.Usuarios.Remove(user);
     await db.SaveChangesAsync();
-    return Results.Ok();
+    return Results.Ok(new { message = "Usuario eliminado exitosamente." });
 });
 app.Run();
 
@@ -1072,6 +1156,39 @@ public record LoginDto(string email, string password);
 
 
 public record UsuarioDto(string nombre, string email, string? password, string rol, string permisos, string? sede, DateTime? accesoHasta, string? sedeTemporal, DateTime? sedeTemporalHasta);
+
+public static class PasswordSecurity {
+    public static string Hash(string password) => BCrypt.Net.BCrypt.HashPassword(password);
+
+    public static bool Verify(string providedPassword, string hash, out bool isLegacyHash) {
+        isLegacyHash = false;
+        if (string.IsNullOrWhiteSpace(hash) || string.IsNullOrWhiteSpace(providedPassword)) return false;
+
+        // Check if it's the old SHA256 base64 hash format (length 44)
+        if (hash.Length == 44 && hash.EndsWith("=")) {
+            try {
+                using var sha256 = SHA256.Create();
+                var bytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(providedPassword));
+                var base64 = Convert.ToBase64String(bytes);
+                if (base64 == hash) {
+                    isLegacyHash = true;
+                    return true;
+                }
+                return false;
+            } catch {
+                return false;
+            }
+        }
+
+        try {
+            return BCrypt.Net.BCrypt.Verify(providedPassword, hash);
+        } catch {
+            return false;
+        }
+    }
+
+    public static bool Verify(string providedPassword, string hash) => Verify(providedPassword, hash, out _);
+}
 
 
 

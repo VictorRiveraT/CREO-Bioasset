@@ -4,7 +4,8 @@ import type { EquipmentStatus } from "@/lib/bioasset/types";
 
 const MAP: Record<string, string> = {
   Operativo: "bg-success/15 text-success border-success/30",
-  "En mantenimiento": "bg-yellow-500/20 text-yellow-800 dark:bg-yellow-500 dark:text-white dark:border-yellow-400 font-semibold shadow-xs",
+  "En mantenimiento":
+    "bg-amber-500/15 text-amber-800 border-amber-500/30 dark:bg-amber-500/20 dark:text-amber-400 dark:border-amber-500/40 font-semibold shadow-xs",
   "Fuera de servicio": "bg-destructive/15 text-destructive border-destructive/30",
   Inoperativo: "bg-destructive/15 text-destructive border-destructive/30",
   "De baja": "bg-muted text-muted-foreground border-border",
@@ -34,7 +35,7 @@ export function DueBadge({ days, status }: { days: number; status?: string }) {
     return (
       <Badge
         variant="outline"
-        className="border-yellow-500/50 bg-yellow-500/20 text-yellow-800 dark:bg-yellow-500 dark:text-white dark:border-yellow-400 whitespace-nowrap shrink-0 font-semibold shadow-xs"
+        className="border-amber-500/40 bg-amber-500/15 text-amber-800 dark:bg-amber-500/20 dark:text-amber-400 dark:border-amber-500/40 whitespace-nowrap shrink-0 font-semibold shadow-xs"
       >
         En atención {days < 0 ? `(Venció hace ${Math.abs(days)} d)` : ""}
       </Badge>

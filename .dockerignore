@@ -1,0 +1,31 @@
+# Git & GitHub
+.git
+.gitignore
+.github
+
+# Node / Dependencies / Build output
+node_modules
+npm-debug.log
+.output
+.tanstack
+.wrangler
+dist
+dist-ssr
+.nitro
+
+# .NET Artifacts
+**/bin
+**/obj
+**/*.user
+
+# Environment and Secrets
+.env
+.env.*
+!.env.example
+
+# Documentation & IDE
+.vscode
+.idea
+*.md
+postman/
+scripts/
