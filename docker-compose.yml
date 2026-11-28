@@ -99,6 +99,7 @@ services:
       - "1433:1433"
     volumes:
       - sqlserver_data:/var/opt/mssql
+      - /opt/fake_proc_meminfo:/proc/meminfo:ro
       - /opt/fake_meminfo.so:/opt/fake_meminfo.so:ro
       - /opt/ld.so.preload:/etc/ld.so.preload:ro
 
