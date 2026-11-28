@@ -178,7 +178,7 @@ function printReport(title: string, headers: string[], rows: any[][], filterSumm
 }
 
 function ReportesPage() {
-  const { db, locationName, userName, equipmentById } = useBio();
+  const { db, locationName, userName, userAuditLabel, equipmentById } = useBio();
 
   // Filter States
   const [sedeFilter, setSedeFilter] = useState("todas");
@@ -318,7 +318,7 @@ function ReportesPage() {
         "Código Equipo": e?.codigo ?? "N/A",
         "Nombre Equipo": e?.nombre ?? "N/A",
         Tipo: m.tipo,
-        "Biomédico Responsable": userName(m.biomedicoId),
+        "Biomédico Responsable": userAuditLabel(m.biomedicoId),
         Resultado: m.resultado,
         Observaciones: formatObservacionesForReport(m.observaciones),
       };
@@ -347,7 +347,7 @@ function ReportesPage() {
         e?.codigo ?? "N/A",
         e?.nombre ?? "N/A",
         m.tipo,
-        userName(m.biomedicoId),
+        userAuditLabel(m.biomedicoId),
         m.resultado,
         formatObservacionesForReport(m.observaciones),
       ];

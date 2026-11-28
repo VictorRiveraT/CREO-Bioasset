@@ -62,6 +62,7 @@ import {
 
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Textarea } from "@/components/ui/textarea";
 
 import {
   Pencil,
@@ -85,6 +86,10 @@ import {
   Send,
   Building,
   Loader2,
+  Users,
+  Upload,
+  CheckSquare,
+  GraduationCap,
 } from "lucide-react";
 
 import {
@@ -155,7 +160,7 @@ export const Route = createFileRoute("/usuarios")({
 });
 
 function UsuariosPage() {
-  const { db, isAdmin, isAuditor, toggleUser, user, addUser } = useBio();
+  const { db, isAdmin, isAuditor, toggleUser, user, addUser, addUsersBulk, deleteUsersBulk } = useBio();
 
   const [open, setOpen] = useState(false);
 
@@ -187,25 +192,16 @@ function UsuariosPage() {
   }, [isAdmin]);
 
   const [nombre, setNombre] = useState("");
-
   const [email, setEmail] = useState("");
-
   const [password, setPassword] = useState("");
-
   const [showPassword, setShowPassword] = useState(false);
-
   const [rol, setRol] = useState<Role>("asistencial");
-
   const [sede, setSede] = useState(user?.sede || "Todas");
-
+  const [clase, setClase] = useState("");
   const [accesoHasta, setAccesoHasta] = useState("");
-
   const [sedeTemporal, setSedeTemporal] = useState("Ninguna");
-
   const [sedeTemporalHasta, setSedeTemporalHasta] = useState("");
-
   const [accesosExtra, setAccesosExtra] = useState<{ sede: string; hasta: string }[]>([]);
-
   const [permisos, setPermisos] = useState<UserPermissions>(DEFAULT_PERMISSIONS.asistencial);
 
   // Paginación
@@ -213,10 +209,9 @@ function UsuariosPage() {
   const [currentPage, setCurrentPage] = useState(1);
 
   // Filters
-
   const [search, setSearch] = useState("");
-
   const [filterRol, setFilterRol] = useState("todos");
+  const [filterClase, setFilterClase] = useState("todas");
 
   const isGlobalUser =
     ((user?.rol || "").toLowerCase() === "admin" &&
@@ -229,61 +224,177 @@ function UsuariosPage() {
 
   const sedesList = Array.from(new Set(db.locations.map((l) => l.sede))).filter(Boolean);
 
+  const clasesList = useMemo(() => {
+    const set = new Set<string>();
+    db.users.forEach((u) => {
+      if (u.clase && u.clase.trim()) set.add(u.clase.trim());
+    });
+    return Array.from(set).sort();
+  }, [db.users]);
+
+  // Estados para Carga Masiva
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkRawText, setBulkRawText] = useState("");
+  const [bulkDefaultRol, setBulkDefaultRol] = useState("estudiante");
+  const [bulkDefaultClase, setBulkDefaultClase] = useState("");
+  const [bulkDefaultSede, setBulkDefaultSede] = useState(isGlobalUser ? "Todas" : (user?.sede || "Todas"));
+  const [bulkDefaultPassword, setBulkDefaultPassword] = useState("Bioasset2026!");
+  const [bulkUsers, setBulkUsers] = useState<Array<{ email: string; nombre: string; rol: string; clase: string; sede: string }>>([]);
+  const [bulkPreviewMode, setBulkPreviewMode] = useState(false);
+  const [bulkSubmitting, setBulkSubmitting] = useState(false);
+
+  // Estados para Selección y Eliminación Masiva
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+
   const handleRoleChange = (r: string) => {
     setRol(r as Role);
-
     setPermisos(DEFAULT_PERMISSIONS[r as Role]);
   };
 
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
-
     if (!nombre || !email || !password || !rol) return;
 
     try {
       await addUser({
         nombre,
-
         email,
-
         password,
-
         rol,
-
         emailVerified: false,
-
         permisos,
-
         sede,
-
+        clase: clase ? clase.trim() : undefined,
         accesoHasta: accesoHasta ? new Date(accesoHasta).toISOString() : undefined,
-
         sedeTemporal: JSON.stringify(accesosExtra),
-
         sedeTemporalHasta: undefined,
       });
 
       toast.success("Usuario registrado exitosamente");
-
       setOpen(false);
-
       setNombre("");
-
       setEmail("");
-
       setPassword("");
-
       setRol("asistencial");
-
       setSede(user?.sede || "Todas");
-
+      setClase("");
       setAccesoHasta("");
-
       setSedeTemporal("Ninguna");
-
       setSedeTemporalHasta("");
     } catch (err: any) {
       toast.error(err.message || "Ocurrió un error al registrar el usuario");
+    }
+  };
+
+  const handleParseBulkText = () => {
+    if (!bulkRawText.trim()) return;
+    const matches = bulkRawText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [];
+    if (matches.length === 0) {
+      toast.error("No se detectaron correos electrónicos válidos en el texto pegado.");
+      return;
+    }
+    const uniqueEmails = Array.from(new Set(matches.map((e) => e.toLowerCase().trim())));
+    if (uniqueEmails.length > 100) {
+      toast.warning(`Se detectaron ${uniqueEmails.length} correos. Se procesarán los primeros 100.`);
+    }
+    const finalEmails = uniqueEmails.slice(0, 100);
+
+    const parsed = finalEmails.map((email) => {
+      const prefix = email.split("@")[0] || "";
+      const nameParts = prefix.split(/[._-]+/).filter(Boolean);
+      const guessedName =
+        nameParts
+          .map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())
+          .join(" ") || prefix;
+
+      return {
+        email,
+        nombre: guessedName,
+        rol: bulkDefaultRol,
+        clase: bulkDefaultClase.trim(),
+        sede: bulkDefaultSede,
+      };
+    });
+
+    setBulkUsers(parsed);
+    setBulkPreviewMode(true);
+  };
+
+  const updateBulkUserRow = (index: number, field: string, value: string) => {
+    setBulkUsers((prev) => {
+      const copy = [...prev];
+      if (copy[index]) {
+        copy[index] = { ...copy[index], [field]: value } as any;
+      }
+      return copy;
+    });
+  };
+
+  const removeBulkUserRow = (index: number) => {
+    setBulkUsers((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const resetBulkState = () => {
+    setBulkRawText("");
+    setBulkPreviewMode(false);
+    setBulkUsers([]);
+  };
+
+  const handleSubmitBulk = async () => {
+    if (bulkUsers.length === 0) return;
+    try {
+      setBulkSubmitting(true);
+      const res = await addUsersBulk({
+        usuarios: bulkUsers,
+        defaultRol: bulkDefaultRol,
+        defaultSede: bulkDefaultSede,
+        defaultClase: bulkDefaultClase.trim() || undefined,
+        defaultPassword: bulkDefaultPassword,
+      });
+
+      const creados = res?.creados ?? 0;
+      const existentes = res?.existentes?.length ?? 0;
+
+      if (creados > 0) {
+        toast.success(`Carga masiva completada: ${creados} usuario(s) registrado(s) exitosamente.${existentes > 0 ? ` (${existentes} correos ya existían)` : ""}`);
+      } else if (existentes > 0) {
+        toast.info(`Los ${existentes} correos ya se encontraban registrados en el sistema.`);
+      } else {
+        toast.warning("No se registraron usuarios nuevos.");
+      }
+
+      setBulkOpen(false);
+      resetBulkState();
+    } catch (err: any) {
+      toast.error(err.message || "Error al registrar usuarios masivamente.");
+    } finally {
+      setBulkSubmitting(false);
+    }
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (selectedUserIds.length === 0) return;
+    try {
+      setBulkDeleting(true);
+      const res = await deleteUsersBulk(selectedUserIds);
+      const eliminados = res?.eliminados ?? 0;
+      const desactivados = res?.desactivadosPorHistorial ?? 0;
+      const omitidos = (res?.omitidosPropiaCuenta ?? 0) + (res?.omitidosSinPermiso ?? 0);
+
+      toast.success(
+        `Eliminación completada: ${eliminados} cuentas eliminadas${
+          desactivados > 0 ? `, ${desactivados} desactivadas para proteger la trazabilidad hospitalaria` : ""
+        }${omitidos > 0 ? `, ${omitidos} omitidas (propia cuenta o fuera de sede)` : ""}.`
+      );
+
+      setSelectedUserIds([]);
+      setBulkDeleteConfirmOpen(false);
+    } catch (err: any) {
+      toast.error(err.message || "Error al eliminar usuarios en lote.");
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -291,7 +402,8 @@ function UsuariosPage() {
     return db.users.filter((u) => {
       const matchSearch =
         u.nombre.toLowerCase().includes(search.toLowerCase()) ||
-        u.email.toLowerCase().includes(search.toLowerCase());
+        u.email.toLowerCase().includes(search.toLowerCase()) ||
+        (u.clase && u.clase.toLowerCase().includes(search.toLowerCase()));
 
       const matchRol = filterRol === "todos" || u.rol === filterRol;
 
@@ -301,14 +413,18 @@ function UsuariosPage() {
         (!u.sede && filterSede === "Todas") ||
         u.sedeTemporal === filterSede;
 
-      return matchSearch && matchRol && matchSede;
+      const matchClase =
+        filterClase === "todas" ||
+        (filterClase === "sin_clase" ? !u.clase : u.clase === filterClase);
+
+      return matchSearch && matchRol && matchSede && matchClase;
     });
-  }, [db.users, search, filterRol, filterSede]);
+  }, [db.users, search, filterRol, filterSede, filterClase]);
 
   // Resetear a página 1 al cambiar filtros o búsqueda
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, filterRol, filterSede]);
+  }, [search, filterRol, filterSede, filterClase]);
 
   // Paginación: Cálculos
   const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
@@ -316,6 +432,32 @@ function UsuariosPage() {
   const startIndex = (currentPageClamped - 1) * PAGE_SIZE;
   const endIndex = Math.min(startIndex + PAGE_SIZE, filteredUsers.length);
   const pagedUsers = filteredUsers.slice(startIndex, endIndex);
+
+  const selectableUsersOnPage = useMemo(() => {
+    return pagedUsers.filter((u) => {
+      if (u.id === user?.id) return false;
+      const isSuper = (u.rol === "admin" || (u.rol as string) === "administrador") && (!u.sede || u.sede.includes("Todas"));
+      if (isSuper && !isGlobalUser) return false;
+      return true;
+    });
+  }, [pagedUsers, user?.id, isGlobalUser]);
+
+  const isAllSelected = selectableUsersOnPage.length > 0 && selectableUsersOnPage.every((u) => selectedUserIds.includes(u.id));
+
+  const toggleSelectAll = () => {
+    if (isAllSelected) {
+      setSelectedUserIds((prev) => prev.filter((id) => !selectableUsersOnPage.some((u) => u.id === id)));
+    } else {
+      const newIds = Array.from(new Set([...selectedUserIds, ...selectableUsersOnPage.map((u) => u.id)]));
+      setSelectedUserIds(newIds);
+    }
+  };
+
+  const toggleSelectUser = (id: string) => {
+    setSelectedUserIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
 
   const pageNumbers = useMemo(() => {
     if (totalPages <= 5) {
@@ -342,288 +484,493 @@ function UsuariosPage() {
 
       actions={
         isAdmin && (
-          <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
-              <Button>+ Registrar usuario</Button>
-            </DialogTrigger>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                resetBulkState();
+                setBulkOpen(true);
+              }}
+              className="gap-2 border-[#f2b705]/50 text-[#b48000] dark:text-[#f2b705] hover:bg-[#f2b705]/10 font-medium"
+            >
+              <Upload className="size-4" />
+              Carga masiva
+            </Button>
 
-            <DialogContent>
-              <form onSubmit={handleAddUser}>
-                <DialogHeader>
-                  <DialogTitle>Registrar usuario</DialogTitle>
+            <Dialog open={open} onOpenChange={setOpen}>
+              <DialogTrigger asChild>
+                <Button>+ Registrar usuario</Button>
+              </DialogTrigger>
 
-                  <DialogDescription>Cree un nuevo usuario para el sistema.</DialogDescription>
-                </DialogHeader>
+              <DialogContent>
+                <form onSubmit={handleAddUser}>
+                  <DialogHeader>
+                    <DialogTitle>Registrar usuario</DialogTitle>
+                    <DialogDescription>Cree un nuevo usuario para el sistema.</DialogDescription>
+                  </DialogHeader>
 
-                <div className="grid gap-4 py-4 overflow-y-auto max-h-[65vh] px-1">
-                  <div className="grid gap-2">
-                    <Label htmlFor="nombre">Nombre completo</Label>
-
-                    <Input
-                      id="nombre"
-
-                      value={nombre}
-
-                      onChange={(e) => setNombre(e.target.value)}
-
-                      required
-                    />
-                  </div>
-
-                  <div className="grid gap-2">
-                    <Label htmlFor="email">Correo electrónico</Label>
-
-                    <Input
-                      id="email"
-
-                      type="email"
-
-                      value={email}
-
-                      onChange={(e) => setEmail(e.target.value)}
-
-                      required
-                    />
-                  </div>
-
-                  <div className="grid gap-2">
-                    <Label htmlFor="password">Contraseña temporal</Label>
-
-                    <div className="relative w-full">
+                  <div className="grid gap-4 py-4 overflow-y-auto max-h-[65vh] px-1">
+                    <div className="grid gap-2">
+                      <Label htmlFor="nombre">Nombre completo</Label>
                       <Input
-                        id="password"
-
-                        type={showPassword ? "text" : "password"}
-
-                        value={password}
-
-                        onChange={(e) => setPassword(e.target.value)}
-
+                        id="nombre"
+                        value={nombre}
+                        onChange={(e) => setNombre(e.target.value)}
                         required
-
-                        className="pr-10"
                       />
-
-                      <button
-                        type="button"
-
-                        onClick={() => setShowPassword(!showPassword)}
-
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      >
-                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="grid gap-2">
-                      <Label htmlFor="rol">Rol</Label>
-
-                      <Select value={rol} onValueChange={handleRoleChange} required>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-
-                        <SelectContent>
-                          <SelectItem value="admin">Administrador</SelectItem>
-
-                          <SelectItem value="biomedico">Biomédico</SelectItem>
-
-                          <SelectItem value="asistencial">Asistencial</SelectItem>
-
-                          <SelectItem value="auditor">Auditor</SelectItem>
-
-                          <SelectItem value="estudiante">Estudiante</SelectItem>
-                        </SelectContent>
-                      </Select>
                     </div>
 
                     <div className="grid gap-2">
-                      <Label htmlFor="sede">Sede Principal</Label>
-
-                      <Select value={sede} onValueChange={setSede}>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-
-                        <SelectContent>
-                          {user?.sede === "Todas" && (
-                            <SelectItem value="Todas">Todas las sedes</SelectItem>
-                          )}
-
-                          {sedesList.map((s) => (
-                            <SelectItem key={s} value={s as string}>
-                              {s}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <Label htmlFor="email">Correo electrónico</Label>
+                      <Input
+                        id="email"
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        required
+                      />
                     </div>
-                  </div>
 
-                  {isGlobalUser && (
-                    <div className="grid gap-2 p-3 bg-muted rounded-md">
-                      <Label className="font-semibold">Accesos Temporales Adicionales</Label>
-
-                      {accesosExtra.map((acceso, idx) => (
-                        <div
-                          key={idx}
-                          className="flex items-center gap-2 mb-2 p-2 bg-background rounded border"
+                    <div className="grid gap-2">
+                      <Label htmlFor="password">Contraseña temporal</Label>
+                      <div className="relative w-full">
+                        <Input
+                          id="password"
+                          type={showPassword ? "text" : "password"}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          required
+                          className="pr-10"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                         >
-                          <span className="flex-1 text-sm">{acceso.sede}</span>
-
-                          <span className="text-xs text-muted-foreground">Hasta: {formatDate(acceso.hasta)}</span>
-
-                          <button
-                            type="button"
-                            onClick={() => setAccesosExtra(accesosExtra.filter((_, i) => i !== idx))}
-                            className="text-red-500 hover:text-red-700 font-bold px-2 cursor-pointer"
-                          >
-                            X
-                          </button>
-                        </div>
-                      ))}
-
-                      <div className="grid grid-cols-12 gap-2 mt-2">
-                        <div className="col-span-5">
-                          <Select value={sedeTemporal} onValueChange={setSedeTemporal}>
-                            <SelectTrigger className="h-8 text-xs">
-                              <SelectValue placeholder="Sede" />
-                            </SelectTrigger>
-
-                            <SelectContent>
-                              <SelectItem value="Ninguna">Ninguna</SelectItem>
-
-                              {user?.sede === "Todas" && (
-                                <SelectItem value="Todas">Todas las sedes</SelectItem>
-                              )}
-
-                              {sedesList.map((s) => (
-                                <SelectItem key={s} value={s as string}>
-                                  {s}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        <div className="col-span-5">
-                          <Input
-                            type="date"
-                            value={sedeTemporalHasta}
-                            onChange={(e) => setSedeTemporalHasta(e.target.value)}
-                            className="h-8 text-xs"
-                            disabled={sedeTemporal === "Ninguna"}
-                          />
-                        </div>
-
-                        <div className="col-span-2">
-                          <button
-                            type="button"
-                            disabled={sedeTemporal === "Ninguna" || !sedeTemporalHasta}
-                            className="w-full h-8 bg-blue-600 text-white rounded text-xs disabled:opacity-50 cursor-pointer"
-                            onClick={() => {
-                              setAccesosExtra([
-                                ...accesosExtra,
-                                { sede: sedeTemporal, hasta: sedeTemporalHasta },
-                              ]);
-
-                              setSedeTemporal("Ninguna");
-
-                              setSedeTemporalHasta("");
-                            }}
-                          >
-                            Agregar
-                          </button>
-                        </div>
+                          {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
                       </div>
                     </div>
-                  )}
 
-                  <div className="grid gap-2">
-                    <Label htmlFor="accesoHasta">Expiración de Cuenta (Opcional)</Label>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="grid gap-2">
+                        <Label htmlFor="rol">Rol</Label>
+                        <Select value={rol} onValueChange={handleRoleChange} required>
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="admin">Administrador</SelectItem>
+                            <SelectItem value="biomedico">Biomédico</SelectItem>
+                            <SelectItem value="asistencial">Asistencial</SelectItem>
+                            <SelectItem value="auditor">Auditor</SelectItem>
+                            <SelectItem value="estudiante">Estudiante</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
 
-                    <Input
-                      id="accesoHasta"
+                      <div className="grid gap-2">
+                        <Label htmlFor="sede">Sede Principal</Label>
+                        <Select value={sede} onValueChange={setSede}>
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {user?.sede === "Todas" && (
+                              <SelectItem value="Todas">Todas las sedes</SelectItem>
+                            )}
+                            {sedesList.map((s) => (
+                              <SelectItem key={s} value={s as string}>
+                                {s}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
 
-                      type="date"
+                    <div className="grid gap-2">
+                      <Label htmlFor="clase">Clase / Curso / Periodo (Opcional)</Label>
+                      <Input
+                        id="clase"
+                        value={clase}
+                        onChange={(e) => setClase(e.target.value)}
+                        placeholder="Ej: Bioinstrumentación 2027-2"
+                      />
+                    </div>
 
-                      value={accesoHasta}
+                    {isGlobalUser && (
+                      <div className="grid gap-2 p-3 bg-muted rounded-md">
+                        <Label className="font-semibold">Accesos Temporales Adicionales</Label>
+                        {accesosExtra.map((acceso, idx) => (
+                          <div
+                            key={idx}
+                            className="flex items-center gap-2 mb-2 p-2 bg-background rounded border"
+                          >
+                            <span className="flex-1 text-sm">{acceso.sede}</span>
+                            <span className="text-xs text-muted-foreground">Hasta: {formatDate(acceso.hasta)}</span>
+                            <button
+                              type="button"
+                              onClick={() => setAccesosExtra(accesosExtra.filter((_, i) => i !== idx))}
+                              className="text-red-500 hover:text-red-700 font-bold px-2 cursor-pointer"
+                            >
+                              X
+                            </button>
+                          </div>
+                        ))}
 
-                      onChange={(e) => setAccesoHasta(e.target.value)}
-                    />
-                  </div>
+                        <div className="grid grid-cols-12 gap-2 mt-2">
+                          <div className="col-span-5">
+                            <Select value={sedeTemporal} onValueChange={setSedeTemporal}>
+                              <SelectTrigger className="h-8 text-xs">
+                                <SelectValue placeholder="Sede" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="Ninguna">Ninguna</SelectItem>
+                                {user?.sede === "Todas" && (
+                                  <SelectItem value="Todas">Todas las sedes</SelectItem>
+                                )}
+                                {sedesList.map((s) => (
+                                  <SelectItem key={s} value={s as string}>
+                                    {s}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
 
-                  <div className="col-span-full pt-4">
-                    <Label>Permisos Granulares (Sobrescribir por defecto)</Label>
+                          <div className="col-span-5">
+                            <Input
+                              type="date"
+                              value={sedeTemporalHasta}
+                              onChange={(e) => setSedeTemporalHasta(e.target.value)}
+                              className="h-8 text-xs"
+                              disabled={sedeTemporal === "Ninguna"}
+                            />
+                          </div>
 
-                    <div className="mt-2 border rounded-md overflow-hidden text-sm">
-                      <table className="w-full text-left">
-                        <thead className="bg-muted">
-                          <tr>
-                            <th className="px-3 py-2 font-medium">Módulo</th>
+                          <div className="col-span-2">
+                            <button
+                              type="button"
+                              disabled={sedeTemporal === "Ninguna" || !sedeTemporalHasta}
+                              className="w-full h-8 bg-blue-600 text-white rounded text-xs disabled:opacity-50 cursor-pointer"
+                              onClick={() => {
+                                setAccesosExtra([
+                                  ...accesosExtra,
+                                  { sede: sedeTemporal, hasta: sedeTemporalHasta },
+                                ]);
+                                setSedeTemporal("Ninguna");
+                                setSedeTemporalHasta("");
+                              }}
+                            >
+                              Agregar
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
-                            <th className="px-3 py-2 font-medium text-center">Ver</th>
+                    <div className="grid gap-2">
+                      <Label htmlFor="accesoHasta">Expiración de Cuenta (Opcional)</Label>
+                      <Input
+                        id="accesoHasta"
+                        type="date"
+                        value={accesoHasta}
+                        onChange={(e) => setAccesoHasta(e.target.value)}
+                      />
+                    </div>
 
-                            <th className="px-3 py-2 font-medium text-center">Editar</th>
-                          </tr>
-                        </thead>
-
-                        <tbody className="divide-y">
-                          {(Object.keys(permisos) as Array<keyof UserPermissions>).map((k) => (
-                            <tr key={k}>
-                              <td className="px-3 py-2 capitalize">{k}</td>
-
-                              <td className="px-3 py-2 text-center">
-                                <input
-                                  type="checkbox"
-
-                                  checked={permisos[k]?.view ?? false}
-
-                                  onChange={(e) =>
-                                    setPermisos({
-                                      ...permisos,
-
-                                      [k]: { ...(permisos[k] || { view: false, edit: false }), view: e.target.checked },
-                                    })
-                                  }
-                                />
-                              </td>
-
-                              <td className="px-3 py-2 text-center">
-                                <input
-                                  type="checkbox"
-
-                                  checked={permisos[k]?.edit ?? false}
-
-                                  onChange={(e) =>
-                                    setPermisos({
-                                      ...permisos,
-
-                                      [k]: { ...(permisos[k] || { view: false, edit: false }), edit: e.target.checked },
-                                    })
-                                  }
-                                />
-                              </td>
+                    <div className="col-span-full pt-4">
+                      <Label>Permisos Granulares (Sobrescribir por defecto)</Label>
+                      <div className="mt-2 border rounded-md overflow-hidden text-sm">
+                        <table className="w-full text-left">
+                          <thead className="bg-muted">
+                            <tr>
+                              <th className="px-3 py-2 font-medium">Módulo</th>
+                              <th className="px-3 py-2 font-medium text-center">Ver</th>
+                              <th className="px-3 py-2 font-medium text-center">Editar</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody className="divide-y">
+                            {(Object.keys(permisos) as Array<keyof UserPermissions>).map((k) => (
+                              <tr key={k}>
+                                <td className="px-3 py-2 capitalize">{k}</td>
+                                <td className="px-3 py-2 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={permisos[k]?.view ?? false}
+                                    onChange={(e) =>
+                                      setPermisos({
+                                        ...permisos,
+                                        [k]: { ...(permisos[k] || { view: false, edit: false }), view: e.target.checked },
+                                      })
+                                    }
+                                  />
+                                </td>
+                                <td className="px-3 py-2 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={permisos[k]?.edit ?? false}
+                                    onChange={(e) =>
+                                      setPermisos({
+                                        ...permisos,
+                                        [k]: { ...(permisos[k] || { view: false, edit: false }), edit: e.target.checked },
+                                      })
+                                    }
+                                  />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <DialogFooter>
-                  <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-                    Cancelar
-                  </Button>
+                  <DialogFooter>
+                    <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                      Cancelar
+                    </Button>
+                    <Button type="submit">Registrar</Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
 
-                  <Button type="submit">Registrar</Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
+            {/* Modal de Carga Masiva */}
+            <Dialog open={bulkOpen} onOpenChange={(val) => { setBulkOpen(val); if (!val) resetBulkState(); }}>
+              <DialogContent className="max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2">
+                    <Users className="size-5 text-[#f2b705]" />
+                    Carga Masiva de Usuarios y Estudiantes
+                  </DialogTitle>
+                  <DialogDescription>
+                    Pega hasta 100 correos electrónicos separados por comas, saltos de línea o espacios. Por defecto se asignarán con el rol estudiante, con opción de personalizar rol, sede y clase individualmente.
+                  </DialogDescription>
+                </DialogHeader>
+
+                {!bulkPreviewMode ? (
+                  <div className="space-y-4 py-2 overflow-y-auto pr-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-muted/40 rounded-lg border">
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">Rol por Defecto</Label>
+                        <Select value={bulkDefaultRol} onValueChange={setBulkDefaultRol}>
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="estudiante">🎓 Estudiante (Recomendado)</SelectItem>
+                            <SelectItem value="biomedico">Biomédico</SelectItem>
+                            <SelectItem value="asistencial">Asistencial</SelectItem>
+                            <SelectItem value="auditor">Auditor</SelectItem>
+                            {isGlobalUser && <SelectItem value="admin">Administrador</SelectItem>}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">Clase / Curso / Periodo</Label>
+                        <Input
+                          value={bulkDefaultClase}
+                          onChange={(e) => setBulkDefaultClase(e.target.value)}
+                          placeholder="Ej: Bioinstrumentación 2027-2"
+                          className="h-8 text-xs"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">Sede</Label>
+                        <Select value={bulkDefaultSede} onValueChange={setBulkDefaultSede}>
+                          <SelectTrigger className="h-8 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {isGlobalUser && <SelectItem value="Todas">Todas las sedes</SelectItem>}
+                            {sedesList.map((s) => (
+                              <SelectItem key={s} value={s as string}>{s}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-sm font-semibold">
+                          Pegar correos electrónicos (hasta 100)
+                        </Label>
+                        <span className="text-xs text-muted-foreground">
+                          Separados por comas, saltos de línea o espacios
+                        </span>
+                      </div>
+                      <Textarea
+                        value={bulkRawText}
+                        onChange={(e) => setBulkRawText(e.target.value)}
+                        placeholder={"estudiante1@upch.pe, estudiante2@upch.pe\nestudiante3@upch.pe\nestudiante4@upch.pe"}
+                        className="font-mono text-xs min-h-[180px]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">Contraseña Inicial por Defecto</Label>
+                        <Input
+                          value={bulkDefaultPassword}
+                          onChange={(e) => setBulkDefaultPassword(e.target.value)}
+                          placeholder="Bioasset2026!"
+                          className="h-8 text-xs font-mono"
+                        />
+                        <p className="text-[11px] text-muted-foreground">
+                          Se aplicará a todos los usuarios creados en este lote.
+                        </p>
+                      </div>
+                    </div>
+
+                    <DialogFooter className="pt-2">
+                      <Button variant="outline" onClick={() => setBulkOpen(false)}>
+                        Cancelar
+                      </Button>
+                      <Button
+                        onClick={handleParseBulkText}
+                        disabled={!bulkRawText.trim()}
+                        className="gap-2 bg-[#f2b705] hover:bg-[#d9a404] text-black font-semibold"
+                      >
+                        Procesar y Vista Previa <ChevronRight className="size-4" />
+                      </Button>
+                    </DialogFooter>
+                  </div>
+                ) : (
+                  <div className="space-y-3 py-2 overflow-hidden flex flex-col flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/50 p-2.5 rounded-lg border">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="secondary" className="font-semibold text-xs bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/30">
+                          {bulkUsers.length} usuario(s) detectados
+                        </Badge>
+                        <span className="text-xs text-muted-foreground">
+                          Puedes editar nombres, roles o sedes individuales antes de confirmar.
+                        </span>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setBulkPreviewMode(false)}
+                        className="text-xs h-7 gap-1"
+                      >
+                        <ChevronLeft className="size-3.5" /> Volver a editar lista
+                      </Button>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto border rounded-lg max-h-[48vh]">
+                      <Table>
+                        <TableHeader className="sticky top-0 bg-background z-10 shadow-sm">
+                          <TableRow className="text-xs">
+                            <TableHead className="w-[30px]">#</TableHead>
+                            <TableHead>Correo</TableHead>
+                            <TableHead>Nombre Sugerido</TableHead>
+                            <TableHead className="w-[130px]">Rol</TableHead>
+                            <TableHead className="w-[170px]">Clase / Curso</TableHead>
+                            <TableHead className="w-[130px]">Sede</TableHead>
+                            <TableHead className="w-[40px] text-center"></TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {bulkUsers.map((item, idx) => (
+                            <TableRow key={idx} className="text-xs">
+                              <TableCell className="text-muted-foreground font-mono">{idx + 1}</TableCell>
+                              <TableCell className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                                {item.email}
+                              </TableCell>
+                              <TableCell>
+                                <Input
+                                  value={item.nombre}
+                                  onChange={(e) => updateBulkUserRow(idx, "nombre", e.target.value)}
+                                  className="h-7 text-xs"
+                                />
+                              </TableCell>
+                              <TableCell>
+                                <Select
+                                  value={item.rol}
+                                  onValueChange={(val) => updateBulkUserRow(idx, "rol", val)}
+                                >
+                                  <SelectTrigger className="h-7 text-xs">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="estudiante">Estudiante</SelectItem>
+                                    <SelectItem value="biomedico">Biomédico</SelectItem>
+                                    <SelectItem value="asistencial">Asistencial</SelectItem>
+                                    <SelectItem value="auditor">Auditor</SelectItem>
+                                    {isGlobalUser && <SelectItem value="admin">Admin</SelectItem>}
+                                  </SelectContent>
+                                </Select>
+                              </TableCell>
+                              <TableCell>
+                                <Input
+                                  value={item.clase}
+                                  onChange={(e) => updateBulkUserRow(idx, "clase", e.target.value)}
+                                  placeholder="Curso..."
+                                  className="h-7 text-xs"
+                                />
+                              </TableCell>
+                              <TableCell>
+                                <Select
+                                  value={item.sede}
+                                  onValueChange={(val) => updateBulkUserRow(idx, "sede", val)}
+                                >
+                                  <SelectTrigger className="h-7 text-xs">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {isGlobalUser && <SelectItem value="Todas">Todas</SelectItem>}
+                                    {sedesList.map((s) => (
+                                      <SelectItem key={s} value={s as string}>{s}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </TableCell>
+                              <TableCell className="text-center">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => removeBulkUserRow(idx)}
+                                  className="h-7 w-7 text-destructive hover:bg-destructive/10"
+                                  title="Quitar"
+                                >
+                                  <X className="size-3.5" />
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+
+                    <DialogFooter className="pt-2">
+                      <Button variant="outline" onClick={() => setBulkOpen(false)} disabled={bulkSubmitting}>
+                        Cancelar
+                      </Button>
+                      <Button
+                        onClick={handleSubmitBulk}
+                        disabled={bulkUsers.length === 0 || bulkSubmitting}
+                        className="gap-2 bg-[#f2b705] hover:bg-[#d9a404] text-black font-semibold"
+                      >
+                        {bulkSubmitting ? (
+                          <>
+                            <Loader2 className="size-4 animate-spin" /> Registrando usuarios...
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle className="size-4" /> Registrar {bulkUsers.length} usuario(s)
+                          </>
+                        )}
+                      </Button>
+                    </DialogFooter>
+                  </div>
+                )}
+              </DialogContent>
+            </Dialog>
+          </div>
         )
       }
     >
@@ -632,48 +979,51 @@ function UsuariosPage() {
           <div className="flex flex-col sm:flex-row gap-4">
             <div className="relative flex-1">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-
               <Input
-                placeholder="Buscar por nombre o correo..."
-
+                placeholder="Buscar por nombre, correo o clase..."
                 className="pl-8"
-
                 value={search}
-
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:flex sm:gap-3">
               <Select value={filterRol} onValueChange={setFilterRol}>
-                <SelectTrigger className="w-full sm:w-[160px]">
+                <SelectTrigger className="w-full sm:w-[150px]">
                   <SelectValue placeholder="Rol" />
                 </SelectTrigger>
-
                 <SelectContent>
                   <SelectItem value="todos">Todos los roles</SelectItem>
-
                   <SelectItem value="admin">Administrador</SelectItem>
-
                   <SelectItem value="biomedico">Biomédico</SelectItem>
-
                   <SelectItem value="asistencial">Asistencial</SelectItem>
-
                   <SelectItem value="auditor">Auditor</SelectItem>
-
                   <SelectItem value="estudiante">Estudiante</SelectItem>
                 </SelectContent>
               </Select>
 
+              <Select value={filterClase} onValueChange={setFilterClase}>
+                <SelectTrigger className="w-full sm:w-[170px]">
+                  <SelectValue placeholder="Clase / Periodo" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todas">Todas las clases</SelectItem>
+                  <SelectItem value="sin_clase">(Sin clase asignada)</SelectItem>
+                  {clasesList.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      🎓 {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
               <Select value={filterSede} onValueChange={setFilterSede}>
-                <SelectTrigger className="w-full sm:w-[160px]">
+                <SelectTrigger className="w-full sm:w-[150px]">
                   <SelectValue placeholder="Sede" />
                 </SelectTrigger>
-
                 <SelectContent>
                   {isGlobalUser && <SelectItem value="todas">Todas las sedes</SelectItem>}
                   {isGlobalUser && <SelectItem value="Todas">Sede: Todas</SelectItem>}
-
                   {sedesList.map((s) => (
                     <SelectItem key={s} value={s as string}>
                       {s}
@@ -682,13 +1032,14 @@ function UsuariosPage() {
                 </SelectContent>
               </Select>
 
-              {(search || filterRol !== "todos" || (isGlobalUser ? filterSede !== "todas" : filterSede !== user?.sede)) && (
+              {(search || filterRol !== "todos" || filterClase !== "todas" || (isGlobalUser ? filterSede !== "todas" : filterSede !== user?.sede)) && (
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => {
                     setSearch("");
                     setFilterRol("todos");
+                    setFilterClase("todas");
                     setFilterSede(isGlobalUser ? "todas" : (user?.sede || "todas"));
                     setCurrentPage(1);
                   }}
@@ -710,19 +1061,24 @@ function UsuariosPage() {
 
         <CardContent className="p-0">
           <div className="overflow-x-auto">
-            <Table className="min-w-[750px]">
+            <Table className="min-w-[850px]">
               <TableHeader>
                 <TableRow className="bg-muted/30">
-                  <TableHead className="pl-4">Nombre / Correo</TableHead>
-
+                  {isAdmin && (
+                    <TableHead className="w-[40px] pl-4 pr-1">
+                      <Checkbox
+                        checked={isAllSelected}
+                        onCheckedChange={toggleSelectAll}
+                        aria-label="Seleccionar todos"
+                      />
+                    </TableHead>
+                  )}
+                  <TableHead className={isAdmin ? "" : "pl-4"}>Nombre / Correo</TableHead>
                   <TableHead>Rol</TableHead>
-
+                  <TableHead>Clase / Curso</TableHead>
                   <TableHead>Sede</TableHead>
-
                   <TableHead>Mantenimientos</TableHead>
-
                   <TableHead>Estado</TableHead>
-
                   {isAdmin && <TableHead className="text-right pr-4">Acciones</TableHead>}
                 </TableRow>
               </TableHeader>
@@ -735,11 +1091,14 @@ function UsuariosPage() {
                     sedesList={sedesList}
                     reportConfig={reportConfigs[u.id]}
                     onReloadReports={loadReportConfigs}
+                    isSelected={selectedUserIds.includes(u.id)}
+                    onToggleSelect={() => toggleSelectUser(u.id)}
+                    selectable={selectableUsersOnPage.some((s) => s.id === u.id)}
                   />
                 ))}
                 {filteredUsers.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={isAdmin ? 6 : 5} className="py-10 text-center text-muted-foreground">
+                    <TableCell colSpan={isAdmin ? 8 : 6} className="py-10 text-center text-muted-foreground">
                       No se encontraron usuarios con los filtros aplicados.
                     </TableCell>
                   </TableRow>
@@ -835,6 +1194,70 @@ function UsuariosPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Barra flotante de acciones masivas */}
+      {selectedUserIds.length > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-slate-900/95 backdrop-blur text-white px-5 py-3 rounded-xl shadow-2xl border border-slate-700 animate-in fade-in slide-in-from-bottom-4">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <CheckSquare className="size-4 text-[#f2b705]" />
+            <span>{selectedUserIds.length} seleccionado(s)</span>
+          </div>
+          <div className="h-4 w-px bg-slate-700 mx-1" />
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setSelectedUserIds([])}
+            className="text-slate-300 hover:text-white hover:bg-slate-800 text-xs h-8"
+          >
+            Deseleccionar
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            onClick={() => setBulkDeleteConfirmOpen(true)}
+            className="gap-1.5 text-xs h-8 bg-red-600 hover:bg-red-700 text-white font-medium shadow"
+          >
+            <Trash2 className="size-3.5" />
+            Eliminar seleccionados
+          </Button>
+        </div>
+      )}
+
+      {/* AlertDialog para Eliminación Masiva */}
+      <AlertDialog open={bulkDeleteConfirmOpen} onOpenChange={setBulkDeleteConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-destructive">
+              <Trash2 className="size-5" />
+              ¿Eliminar {selectedUserIds.length} cuenta(s) seleccionada(s)?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2 pt-2">
+              <p>
+                Esta acción procesará la eliminación en lote de los usuarios seleccionados respetando los permisos de tu sede.
+              </p>
+              <p className="p-2.5 bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300 rounded text-xs">
+                🛡️ <strong>Garantía de Auditoría Hospitalaria:</strong> Si algún usuario cuenta con registros de mantenimientos, movimientos o incidencias clínicas, su cuenta se desactivará automáticamente para preservar intacta la trazabilidad y autoría médica.
+              </p>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={bulkDeleting}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleConfirmBulkDelete}
+              disabled={bulkDeleting}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {bulkDeleting ? (
+                <>
+                  <Loader2 className="size-4 animate-spin mr-2" /> Eliminando...
+                </>
+              ) : (
+                "Confirmar eliminación"
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AppShell>
   );
 }
@@ -844,11 +1267,17 @@ function UserRow({
   sedesList,
   reportConfig,
   onReloadReports,
+  isSelected = false,
+  onToggleSelect,
+  selectable = false,
 }: {
   userItem: any;
   sedesList: any[];
   reportConfig?: ReportConfigItem;
   onReloadReports: () => void;
+  isSelected?: boolean;
+  onToggleSelect?: () => void;
+  selectable?: boolean;
 }) {
   const { db, user: currentUser, toggleUser, updateUser, deleteUser, isAdmin } = useBio();
 
@@ -1017,6 +1446,7 @@ function UserRow({
     useState<{ sede: string; hasta: string }[]>(initialAccesos);
   const [sedeTemporal, setSedeTemporal] = useState("Ninguna");
   const [sedeTemporalHasta, setSedeTemporalHasta] = useState("");
+  const [clase, setClase] = useState(userItem.clase || "");
 
   const [permisos, setPermisos] = useState<UserPermissions>(
     userItem.permisos || DEFAULT_PERMISSIONS[userItem.rol as Role],
@@ -1029,6 +1459,7 @@ function UserRow({
       setPassword("");
       setRol(userItem.rol as Role);
       setSede(userItem.sede || "Todas");
+      setClase(userItem.clase || "");
       setAccesoHasta(userItem.accesoHasta ? userItem.accesoHasta.substring(0, 10) : "");
       let parsedExtra = [];
       try {
@@ -1084,6 +1515,7 @@ function UserRow({
         rol: finalRol,
         permisos: finalPermisos,
         sede: finalSede,
+        clase: clase ? clase.trim() : null,
         accesoHasta: finalAccesoHasta,
         sedeTemporal: finalSedeTemporal,
         sedeTemporalHasta: undefined,
@@ -1097,10 +1529,22 @@ function UserRow({
 
   return (
     <>
-      <TableRow>
+      <TableRow className={isSelected ? "bg-amber-500/10 dark:bg-amber-500/15" : undefined}>
+        {isAdmin && (
+          <TableCell className="w-[40px] pl-4 pr-1">
+            {selectable ? (
+              <Checkbox
+                checked={isSelected}
+                onCheckedChange={() => onToggleSelect && onToggleSelect()}
+                aria-label={`Seleccionar ${userItem.nombre}`}
+              />
+            ) : (
+              <div className="w-4 h-4" />
+            )}
+          </TableCell>
+        )}
         <TableCell>
           <div className="font-medium">{userItem.nombre}</div>
-
           <div className="text-xs text-muted-foreground">{userItem.email}</div>
         </TableCell>
 
@@ -1119,6 +1563,17 @@ function UserRow({
                 </span>
               ))}
             </div>
+          )}
+        </TableCell>
+
+        <TableCell>
+          {userItem.clase ? (
+            <span className="inline-flex items-center gap-1 text-xs font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full">
+              <GraduationCap className="size-3" />
+              {userItem.clase}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground italic">General</span>
           )}
         </TableCell>
 
@@ -1475,6 +1930,16 @@ function UserRow({
                     </div>
                   </div>
                 )}
+              </div>
+
+              <div className="grid gap-2">
+                <Label htmlFor={"clase-"}>Clase / Curso / Periodo (Opcional)</Label>
+                <Input
+                  id={"clase-"}
+                  value={clase}
+                  onChange={(e) => setClase(e.target.value)}
+                  placeholder="Ej: Bioinstrumentación 2027-2"
+                />
               </div>
 
               <div className="grid gap-2">

@@ -96,7 +96,7 @@ function getDaysUntilNext(dateStr?: string | null): number | null {
 const PAGE_SIZE = 10;
 
 function MantenimientoPage() {
-  const { db, userName, canEdit, tiposMantenimiento, resultadosMantenimiento } = useBio();
+  const { db, userName, userObject, canEdit, tiposMantenimiento, resultadosMantenimiento } = useBio();
 
   // Estados de filtros
   const [q, setQ] = useState("");
@@ -523,9 +523,17 @@ function MantenimientoPage() {
                       <span className="text-muted-foreground text-[11px]">
                         {formatDateTime(m.fecha)}
                       </span>
-                      <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground ml-auto">
+                      <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground ml-auto">
                         <User className="size-3 text-primary shrink-0" />
                         <span className="truncate max-w-[120px] font-medium text-foreground">{userName(m.biomedicoId)}</span>
+                        {(() => {
+                          const author = userObject(m.biomedicoId);
+                          return author?.clase ? (
+                            <span className="inline-flex items-center text-[10px] font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.2 rounded-full shrink-0">
+                              🎓 {author.clase}
+                            </span>
+                          ) : null;
+                        })()}
                       </div>
                     </div>
 
@@ -694,9 +702,17 @@ function MantenimientoPage() {
                     </TableCell>
 
                     <TableCell>
-                      <div className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground flex-wrap">
                         <User className="size-3 text-primary shrink-0" />
                         <span className="truncate max-w-[120px]">{userName(m.biomedicoId)}</span>
+                        {(() => {
+                          const author = userObject(m.biomedicoId);
+                          return author?.clase ? (
+                            <span className="inline-flex items-center text-[10px] font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded-full shrink-0">
+                              🎓 {author.clase}
+                            </span>
+                          ) : null;
+                        })()}
                       </div>
                     </TableCell>
 

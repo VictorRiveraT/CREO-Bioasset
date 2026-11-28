@@ -300,9 +300,19 @@ interface Ctx {
 
   addUser: (u: any) => Promise<void>;
 
+  addUsersBulk: (data: {
+    usuarios: Array<{ email: string; nombre?: string; rol?: string; sede?: string; clase?: string; password?: string }>;
+    defaultRol?: string;
+    defaultSede?: string;
+    defaultClase?: string;
+    defaultPassword?: string;
+  }) => Promise<any>;
+
   updateUser: (id: string, u: Partial<User>) => Promise<void>;
 
   deleteUser: (id: string) => Promise<void>;
+
+  deleteUsersBulk: (ids: string[]) => Promise<any>;
 
   addIncident: (i: Partial<Incident>) => Promise<void>;
 
@@ -315,6 +325,10 @@ interface Ctx {
   locationFullName: (id: string) => string;
 
   userName: (id: string) => string;
+
+  userObject: (id: string) => User | undefined;
+
+  userAuditLabel: (id: string) => string;
 
   equipmentById: (id: string) => Equipment | undefined;
 
@@ -1141,15 +1155,26 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
     addUser: async (u) => {
       const payload = {
         ...u,
+        clase: u.clase ? u.clase.trim() : null,
         permisos: typeof u.permisos === "object" ? JSON.stringify(u.permisos) : u.permisos,
       };
       await fetchApi("/auth/usuarios", { method: "POST", body: JSON.stringify(payload) });
       await fetchDb();
     },
 
+    addUsersBulk: async (data) => {
+      const res = await fetchApi("/auth/usuarios/bulk", {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+      await fetchDb();
+      return res;
+    },
+
     updateUser: async (id, u) => {
       const payload = {
         ...u,
+        clase: u.clase !== undefined ? (u.clase ? u.clase.trim() : null) : undefined,
         permisos: typeof u.permisos === "object" ? JSON.stringify(u.permisos) : u.permisos,
       };
       await fetchApi(`/auth/usuarios/${id}`, { method: "PUT", body: JSON.stringify(payload) });
@@ -1163,6 +1188,15 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
       await fetchApi(`/auth/usuarios/${id}`, { method: "DELETE" });
 
       await fetchDb();
+    },
+
+    deleteUsersBulk: async (ids) => {
+      const res = await fetchApi("/auth/usuarios/bulk-delete", {
+        method: "POST",
+        body: JSON.stringify({ ids }),
+      });
+      await fetchDb();
+      return res;
     },
 
     addIncident: async (i) => {
@@ -1230,6 +1264,27 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
       const anyBiomedico = db.users.find((u) => u.rol === "biomedico");
       if (anyBiomedico && anyBiomedico.nombre) return anyBiomedico.nombre;
       return "Técnico Biomédico";
+    },
+
+    userObject: (id) => {
+      if (!id) return undefined;
+      return db.users.find((u) => u.id === id);
+    },
+
+    userAuditLabel: (id) => {
+      if (!id) return "Sin asignar";
+      const found = db.users.find((u) => u.id === id);
+      if (!found) {
+        if (typeof id === "string" && !id.includes("-") && id.trim().length > 1) {
+          return id;
+        }
+        return "Técnico Biomédico";
+      }
+      const roleCapitalized = found.rol ? found.rol.charAt(0).toUpperCase() + found.rol.slice(1) : "Usuario";
+      if (found.clase) {
+        return `${found.nombre} (${roleCapitalized} • ${found.clase})`;
+      }
+      return `${found.nombre} (${roleCapitalized})`;
     },
 
     saveMarca: async (marca) => {

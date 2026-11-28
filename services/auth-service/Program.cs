@@ -534,7 +534,8 @@ app.MapGet("/usuarios", [Authorize] async (AuthDb db, HttpContext ctx) => {
             sede = u.Sede, 
             accesoHasta = u.AccesoHasta, 
             sedeTemporal = u.SedeTemporal, 
-            sedeTemporalHasta = u.SedeTemporalHasta 
+            sedeTemporalHasta = u.SedeTemporalHasta,
+            clase = u.Clase
         }).ToListAsync();
         return Results.Ok(new { usuarios = all });
     } else {
@@ -554,7 +555,8 @@ app.MapGet("/usuarios", [Authorize] async (AuthDb db, HttpContext ctx) => {
             sede = u.Sede, 
             accesoHasta = (DateTime?)null, 
             sedeTemporal = "[]", 
-            sedeTemporalHasta = (DateTime?)null 
+            sedeTemporalHasta = (DateTime?)null,
+            clase = u.Clase
         }).ToListAsync();
         return Results.Ok(new { usuarios = sanitized });
     }
@@ -664,7 +666,9 @@ app.MapPost("/usuarios", [Authorize(Roles="admin")] async (UsuarioDto req, AuthD
         SedeTemporal = req.sedeTemporal,
 
 
-        SedeTemporalHasta = req.sedeTemporalHasta
+        SedeTemporalHasta = req.sedeTemporalHasta,
+
+        Clase = string.IsNullOrWhiteSpace(req.clase) ? null : req.clase.Trim()
 
 
     };
@@ -722,7 +726,7 @@ app.MapPost("/usuarios", [Authorize(Roles="admin")] async (UsuarioDto req, AuthD
 
 
 
-    return Results.Ok(new { user = new { id = user.Id, nombre = user.Nombre, email = user.Email, rol = user.Rol, activo = user.Activo, permisos = user.Permisos, sede = user.Sede, accesoHasta = user.AccesoHasta, sedeTemporal = user.SedeTemporal, sedeTemporalHasta = user.SedeTemporalHasta }});
+    return Results.Ok(new { user = new { id = user.Id, nombre = user.Nombre, email = user.Email, rol = user.Rol, activo = user.Activo, permisos = user.Permisos, sede = user.Sede, accesoHasta = user.AccesoHasta, sedeTemporal = user.SedeTemporal, sedeTemporalHasta = user.SedeTemporalHasta, clase = user.Clase }});
 
 
 });
@@ -978,6 +982,8 @@ app.MapPut("/usuarios/{id}", [Authorize(Roles="admin")] async (Guid id, UsuarioD
 
     user.SedeTemporalHasta = req.sedeTemporalHasta;
 
+    user.Clase = string.IsNullOrWhiteSpace(req.clase) ? null : req.clase.Trim();
+
 
     
 
@@ -1028,6 +1034,8 @@ using (var scope = app.Services.CreateScope()) {
 
 
         db.Database.ExecuteSqlRaw("IF COL_LENGTH('auth.Usuarios', 'SedeTemporalHasta') IS NULL ALTER TABLE auth.Usuarios ADD SedeTemporalHasta DATETIME2 NULL");
+
+        db.Database.ExecuteSqlRaw("IF COL_LENGTH('auth.Usuarios', 'Clase') IS NULL ALTER TABLE auth.Usuarios ADD Clase NVARCHAR(255) NULL");
 
 
     } catch (Exception ex) { Console.WriteLine("SQL ERROR: " + ex.ToString()); }
@@ -1086,6 +1094,197 @@ app.MapDelete("/usuarios/{id}", [Authorize(Roles = "admin")] async (Guid id, Aut
     await db.SaveChangesAsync();
     return Results.Ok(new { message = "Usuario eliminado exitosamente." });
 });
+
+app.MapPost("/usuarios/bulk", [Authorize(Roles = "admin")] async (BulkRegisterDto req, AuthDb db, HttpContext ctx) => {
+    if (req.usuarios == null || req.usuarios.Count == 0) {
+        return Results.BadRequest(new { error = "No se proporcionaron usuarios para registrar." });
+    }
+    if (req.usuarios.Count > 100) {
+        return Results.BadRequest(new { error = "El límite máximo por lote es de 100 usuarios." });
+    }
+
+    bool isCallerGlobal = IsUserGlobal(ctx);
+    var allowedSedes = GetUserAllowedSedes(ctx);
+    var callerSede = ctx.User.FindFirst("sede")?.Value ?? "Todas";
+
+    var existingEmails = (await db.Usuarios.Select(u => u.Email.ToLower()).ToListAsync()).ToHashSet();
+    var seenInBatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    var createdUsers = new List<Usuario>();
+    var skippedExisting = new List<string>();
+    var skippedInvalid = new List<string>();
+
+    var defaultRol = string.IsNullOrWhiteSpace(req.defaultRol) ? "estudiante" : req.defaultRol.Trim().ToLower();
+    var defaultClase = string.IsNullOrWhiteSpace(req.defaultClase) ? null : req.defaultClase.Trim();
+    var defaultPassword = string.IsNullOrWhiteSpace(req.defaultPassword) ? "Bioasset2026!" : req.defaultPassword.Trim();
+
+    string defaultSede = "Todas";
+    if (!isCallerGlobal) {
+        defaultSede = (!string.IsNullOrWhiteSpace(req.defaultSede) && allowedSedes.Contains(req.defaultSede.Trim().ToLower()))
+            ? req.defaultSede.Trim()
+            : callerSede;
+    } else {
+        defaultSede = !string.IsNullOrWhiteSpace(req.defaultSede) ? req.defaultSede.Trim() : "Todas";
+    }
+
+    foreach (var item in req.usuarios) {
+        var rawEmail = item.email?.Trim();
+        if (string.IsNullOrWhiteSpace(rawEmail) || !rawEmail.Contains("@") || !rawEmail.Contains(".")) {
+            skippedInvalid.Add(rawEmail ?? "(vacío)");
+            continue;
+        }
+
+        var emailLower = rawEmail.ToLower();
+        if (existingEmails.Contains(emailLower) || seenInBatch.Contains(emailLower)) {
+            skippedExisting.Add(rawEmail);
+            continue;
+        }
+        seenInBatch.Add(emailLower);
+
+        // Derive name if missing
+        string nombre = item.nombre?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(nombre)) {
+            var parts = emailLower.Split('@')[0].Split(new[] { '.', '_', '-' }, StringSplitOptions.RemoveEmptyEntries);
+            nombre = string.Join(" ", parts.Select(p => char.ToUpper(p[0]) + (p.Length > 1 ? p.Substring(1) : "")));
+            if (string.IsNullOrWhiteSpace(nombre)) nombre = rawEmail.Split('@')[0];
+        }
+
+        // Role
+        string rol = string.IsNullOrWhiteSpace(item.rol) ? defaultRol : item.rol.Trim().ToLower();
+        if (!isCallerGlobal && rol == "admin") {
+            rol = "estudiante";
+        }
+
+        // Sede
+        string itemSede = defaultSede;
+        if (!string.IsNullOrWhiteSpace(item.sede)) {
+            var candidate = item.sede.Trim();
+            if (!isCallerGlobal) {
+                if (allowedSedes.Contains(candidate.ToLower()) && !candidate.Equals("Todas", StringComparison.OrdinalIgnoreCase)) {
+                    itemSede = candidate;
+                }
+            } else {
+                itemSede = candidate;
+            }
+        }
+
+        // Clase
+        string? clase = !string.IsNullOrWhiteSpace(item.clase) ? item.clase.Trim() : defaultClase;
+
+        // Password
+        string pwd = !string.IsNullOrWhiteSpace(item.password) ? item.password.Trim() : defaultPassword;
+
+        var user = new Usuario {
+            Id = Guid.NewGuid(),
+            Nombre = nombre,
+            Email = rawEmail,
+            Password = HashPassword(pwd),
+            Rol = rol,
+            Activo = true,
+            Permisos = "{}",
+            Sede = itemSede,
+            Clase = clase
+        };
+
+        createdUsers.Add(user);
+    }
+
+    if (createdUsers.Count > 0) {
+        await db.Usuarios.AddRangeAsync(createdUsers);
+        await db.SaveChangesAsync();
+    }
+
+    return Results.Ok(new {
+        totalProcesados = req.usuarios.Count,
+        creados = createdUsers.Count,
+        existentes = skippedExisting,
+        invalidos = skippedInvalid,
+        usuarios = createdUsers.Select(u => new {
+            id = u.Id,
+            nombre = u.Nombre,
+            email = u.Email,
+            rol = u.Rol,
+            activo = u.Activo,
+            sede = u.Sede,
+            clase = u.Clase
+        }).ToList()
+    });
+});
+
+app.MapPost("/usuarios/bulk-delete", [Authorize(Roles = "admin")] async (BulkDeleteDto req, AuthDb db, HttpContext ctx) => {
+    if (req.ids == null || req.ids.Count == 0) {
+        return Results.BadRequest(new { error = "No se seleccionaron usuarios para eliminar." });
+    }
+
+    var callerIdStr = ctx.User.FindFirst("id")?.Value;
+    Guid.TryParse(callerIdStr, out var callerId);
+
+    bool isCallerGlobal = IsUserGlobal(ctx);
+    var allowedSedes = GetUserAllowedSedes(ctx);
+
+    var usersToDelete = await db.Usuarios.Where(u => req.ids.Contains(u.Id)).ToListAsync();
+
+    int hardDeleted = 0;
+    int softDeleted = 0;
+    int skippedForbidden = 0;
+    int skippedSelf = 0;
+
+    var userIdsWithHistory = new HashSet<Guid>();
+    try {
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            SELECT DISTINCT UsuarioId AS uid FROM inventario.Movimientos WHERE UsuarioId IS NOT NULL
+            UNION
+            SELECT DISTINCT biomedico_id AS uid FROM mantenimiento.Mantenimientos WHERE biomedico_id IS NOT NULL
+            UNION
+            SELECT DISTINCT usuario_id AS uid FROM mantenimiento.Incidencias WHERE usuario_id IS NOT NULL";
+        using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) {
+            if (!reader.IsDBNull(0)) {
+                userIdsWithHistory.Add(reader.GetGuid(0));
+            }
+        }
+    } catch (Exception ex) {
+        Console.WriteLine($"[Bulk Delete History Check Warning]: {ex.Message}");
+    }
+
+    foreach (var user in usersToDelete) {
+        if (user.Id == callerId) {
+            skippedSelf++;
+            continue;
+        }
+
+        bool isTargetGlobal = string.IsNullOrEmpty(user.Sede) || user.Sede == "Todas" || user.Sede.ToLower().Contains("todas");
+        if (isTargetGlobal && !isCallerGlobal) {
+            skippedForbidden++;
+            continue;
+        }
+        if (!isCallerGlobal && (user.Sede != null && !allowedSedes.Contains(user.Sede.Trim().ToLower()))) {
+            skippedForbidden++;
+            continue;
+        }
+
+        if (userIdsWithHistory.Contains(user.Id)) {
+            user.Activo = false;
+            softDeleted++;
+        } else {
+            db.Usuarios.Remove(user);
+            hardDeleted++;
+        }
+    }
+
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new {
+        eliminados = hardDeleted,
+        desactivadosPorHistorial = softDeleted,
+        omitidosPropiaCuenta = skippedSelf,
+        omitidosSinPermiso = skippedForbidden,
+        totalAfectados = hardDeleted + softDeleted
+    });
+});
 app.Run();
 
 
@@ -1143,6 +1342,9 @@ public class Usuario {
     public DateTime? SedeTemporalHasta { get; set; }
 
 
+    public string? Clase { get; set; }
+
+
 }
 
 
@@ -1155,7 +1357,11 @@ public record ResetDto(string email, string newPassword, string? token = null);
 public record LoginDto(string email, string password);
 
 
-public record UsuarioDto(string nombre, string email, string? password, string rol, string permisos, string? sede, DateTime? accesoHasta, string? sedeTemporal, DateTime? sedeTemporalHasta);
+public record UsuarioDto(string nombre, string email, string? password, string rol, string permisos, string? sede, DateTime? accesoHasta, string? sedeTemporal, DateTime? sedeTemporalHasta, string? clase = null);
+
+public record BulkUserItem(string email, string? nombre, string? rol, string? sede, string? clase, string? password);
+public record BulkRegisterDto(List<BulkUserItem> usuarios, string? defaultRol, string? defaultSede, string? defaultClase, string? defaultPassword);
+public record BulkDeleteDto(List<Guid> ids);
 
 public static class PasswordSecurity {
     public static string Hash(string password) => BCrypt.Net.BCrypt.HashPassword(password);

@@ -54,7 +54,7 @@ export const Route = createFileRoute("/trazabilidad")({
 const PAGE_SIZE = 10;
 
 function TrazabilidadPage() {
-  const { db, locationName, userName, canEdit } = useBio();
+  const { db, locationName, userName, userObject, canEdit } = useBio();
   const [q, setQ] = useState("");
   const [ubi, setUbi] = useState("todas");
   const [ubiMode, setUbiMode] = useState<"destino" | "origen" | "ambas">("destino");
@@ -263,7 +263,21 @@ function TrazabilidadPage() {
                         )}
                       </TableCell>
                       <TableCell>{m.motivo}</TableCell>
-                      <TableCell>{userName(m.usuarioId)}</TableCell>
+                      <TableCell>
+                        {(() => {
+                          const author = userObject(m.usuarioId);
+                          return (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="font-medium text-xs text-foreground">{userName(m.usuarioId)}</span>
+                              {author?.clase && (
+                                <span className="inline-flex items-center text-[10px] font-medium text-amber-700 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded w-fit">
+                                  🎓 {author.clase}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </TableCell>
                       <TableCell className="max-w-xs text-muted-foreground pr-4">
                         {m.observaciones || "Sin observaciones"}
                       </TableCell>

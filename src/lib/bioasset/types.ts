@@ -40,6 +40,7 @@ export interface User {
   accesoHasta?: string;
   sedeTemporalHasta?: string;
   password?: string;
+  clase?: string;
 }
 
 export interface Location {
