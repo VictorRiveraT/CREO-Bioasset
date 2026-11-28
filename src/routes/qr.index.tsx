@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Scanner } from "@yudiel/react-qr-scanner";
 import { AlertCircle, ArrowLeft, Search, QrCode } from "lucide-react";
 import { useBio } from "@/lib/bioasset/store";
+import { SystemSplashScreen } from "@/components/bioasset/LoadingScreen";
 
 export const Route = createFileRoute("/qr/")({
   head: () => ({
@@ -31,6 +32,9 @@ function QRScannerIndexPage() {
   }, [ready, user, navigate]);
 
   const hasToken = typeof window !== "undefined" ? Boolean(localStorage.getItem("bioasset.token")) : false;
+  if (!ready && hasToken) {
+    return <SystemSplashScreen message="Iniciando módulo de escaneo QR..." />;
+  }
   if (!hasToken || !ready || !user) {
     return null;
   }

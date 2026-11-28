@@ -251,15 +251,15 @@ function IncidenciasPage() {
           </div>
 
           {/* Vista Desktop / Tablet: Tabla Completa (md:block) */}
-          <div className="hidden md:block">
+          <div className="hidden md:block overflow-x-auto">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>Equipo</TableHead>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="pl-4">Equipo</TableHead>
                   <TableHead>Ubicación</TableHead>
                   <TableHead>Problema Reportado</TableHead>
                   <TableHead>Estado</TableHead>
-                  <TableHead className="text-right">Acciones</TableHead>
+                  <TableHead className="text-right pr-4">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

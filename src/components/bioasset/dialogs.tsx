@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef, type ReactNode } fro
 
 import { toast } from "sonner";
 
-import { Pencil, Trash, Download, Camera, ImagePlus, Eye, Trash2, FileText, ExternalLink, X, Receipt, HeartPulse, Laptop, Sparkles, Plus, AlertTriangle, Wrench, Boxes } from "lucide-react";
+import { Pencil, Trash, Download, Camera, ImagePlus, Eye, Trash2, FileText, ExternalLink, X, Receipt, HeartPulse, Laptop, Sparkles, Plus, AlertTriangle, Wrench, Boxes, Loader2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -657,8 +657,15 @@ export function EquipmentDialog({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isSubmitting}>Cancelar</AlertDialogCancel>
 
-            <AlertDialogAction onClick={save} disabled={isSubmitting}>
-              {isSubmitting ? "Guardando..." : "Confirmar"}
+            <AlertDialogAction onClick={save} disabled={isSubmitting} className="gap-2">
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>Guardando...</span>
+                </>
+              ) : (
+                "Confirmar"
+              )}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -893,8 +900,15 @@ export function MovementDialog({ equipoId, trigger }: { equipoId?: string; trigg
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isSubmitting}>Cancelar</AlertDialogCancel>
 
-            <AlertDialogAction onClick={save} disabled={isSubmitting}>
-              {isSubmitting ? "Guardando..." : "Confirmar"}
+            <AlertDialogAction onClick={save} disabled={isSubmitting} className="gap-2">
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>Guardando...</span>
+                </>
+              ) : (
+                "Confirmar"
+              )}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1975,8 +1989,15 @@ export function MaintenanceDialog({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isSubmitting}>Cancelar</AlertDialogCancel>
 
-            <AlertDialogAction onClick={save} disabled={isSubmitting}>
-              {isSubmitting ? "Guardando..." : "Confirmar"}
+            <AlertDialogAction onClick={save} disabled={isSubmitting} className="gap-2">
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>Guardando...</span>
+                </>
+              ) : (
+                "Confirmar"
+              )}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

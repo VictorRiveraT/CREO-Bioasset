@@ -250,6 +250,7 @@ export function parseUserPermisos(u: any): UserPermissions {
 
 interface Ctx {
   ready: boolean;
+  isSyncing: boolean;
 
   refreshDb: () => Promise<void>;
 
@@ -366,6 +367,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
 
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [theme, setThemeState] = useState<"light" | "dark">(
     () =>
       (typeof window !== "undefined"
@@ -401,6 +403,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const fetchDb = useCallback(async () => {
+    setIsSyncing(true);
     try {
       const [
         usersRes,
@@ -569,6 +572,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       console.error("[fetchDb] Error loading DB:", e);
     } finally {
+      setIsSyncing(false);
       setReady(true);
     }
   }, []);
@@ -871,6 +875,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
 
   const value: Ctx = {
     ready,
+    isSyncing,
 
     refreshDb: fetchDb,
 

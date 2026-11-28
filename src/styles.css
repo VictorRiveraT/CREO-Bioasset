@@ -160,3 +160,40 @@
     @apply transition-colors duration-300 ease-in-out;
   }
 }
+
+/* Animaciones biomédicas para pantallas de carga CREO+ BIOASSET */
+@keyframes ecg-draw {
+  0% {
+    stroke-dashoffset: 400;
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.3;
+  }
+}
+
+@keyframes indeterminate-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.animate-ecg-draw {
+  stroke-dasharray: 400;
+  animation: ecg-draw 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-indeterminate-bar {
+  animation: indeterminate-bar 1.8s cubic-bezier(0.65, 0.815, 0.735, 0.395) infinite;
+}
+

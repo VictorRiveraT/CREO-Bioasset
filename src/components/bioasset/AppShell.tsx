@@ -43,6 +43,7 @@ import { fetchApi } from "@/lib/bioasset/apiClient";
 import { cn } from "@/lib/utils";
 
 import { NotificationBell } from "./NotificationBell";
+import { SystemSplashScreen, ButtonSpinner, RouteProgressBar } from "./LoadingScreen";
 
 import type { UserPermissions } from "@/lib/bioasset/types";
 
@@ -120,14 +121,14 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
 
 function Brand() {
   return (
-    <div className="flex flex-col gap-0.5 px-6 pt-5 pb-3 shrink-0">
-      <div className="text-3xl font-bold tracking-tight text-sidebar-foreground mb-1">
-        Creo<span className="text-[#F2B705]">+</span>
+    <div className="flex flex-col gap-1 px-5 pt-4 pb-4 shrink-0 border-b border-sidebar-border/40 mb-2">
+      <div className="text-3xl font-extrabold tracking-tight text-sidebar-foreground flex items-center">
+        Creo<span className="text-[#F2B705] font-black text-4xl leading-none -mt-1">+</span>
       </div>
 
-      <p className="text-sm font-semibold text-[#F2B705]">BIOASSET</p>
+      <p className="text-xs font-bold tracking-widest text-[#F2B705] uppercase">BIOASSET</p>
 
-      <p className="text-xs text-sidebar-foreground/70 leading-tight">
+      <p className="text-[11px] text-sidebar-foreground/60 leading-snug mt-0.5">
         Sistema Inteligente de Gestión y Trazabilidad de Equipos Biomédicos
       </p>
     </div>
@@ -192,6 +193,9 @@ function LoginScreen() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isRecovering, setIsRecovering] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
 
   const handleQuickResend = async () => {
     if (!email) {
@@ -214,19 +218,27 @@ function LoginScreen() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const err = await login(email, password);
-    if (err) setError(err);
+    setIsLoggingIn(true);
+    try {
+      const err = await login(email, password);
+      if (err) setError(err);
+    } finally {
+      setIsLoggingIn(false);
+    }
   };
 
   const handleRecover = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccess(null);
+    setIsRecovering(true);
     try {
       await fetchApi("/auth/recover", { method: "POST", body: JSON.stringify({ email }) });
       setSuccess("Se ha enviado un enlace de recuperación a tu correo (vigencia de 15 minutos).");
     } catch (err: any) {
       setError(err.message);
+    } finally {
+      setIsRecovering(false);
     }
   };
 
@@ -234,7 +246,6 @@ function LoginScreen() {
     e.preventDefault();
 
     setError(null);
-
     setSuccess(null);
 
     if (tokenStatus === "expired") {
@@ -253,10 +264,10 @@ function LoginScreen() {
       setError(
         "La contraseña debe tener al menos 9 caracteres, 1 mayúscula, 1 número y 1 símbolo especial.",
       );
-
       return;
     }
 
+    setIsResetting(true);
     try {
       await fetchApi("/auth/reset", {
         method: "POST",
@@ -264,7 +275,6 @@ function LoginScreen() {
       });
 
       setSuccess("Contraseña restablecida exitosamente. Redirigiendo al inicio de sesión...");
-
       setPassword("");
 
       setTimeout(() => {
@@ -272,22 +282,25 @@ function LoginScreen() {
       }, 2000);
     } catch (err: any) {
       setError(err.message);
+    } finally {
+      setIsResetting(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
-      <Card className="w-full max-w-md shadow-[var(--shadow-card)]">
-        <CardHeader className="items-center text-center pb-2">
-          <div className="text-5xl font-bold tracking-tight">
-            Creo<span className="text-[#F2B705]">+</span>
+    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-10 relative overflow-hidden">
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-[#f2b705]/8 via-transparent to-transparent pointer-events-none" />
+      <Card className="w-full max-w-md shadow-2xl border border-border/80 relative z-10">
+        <CardHeader className="items-center text-center pb-2 pt-6">
+          <div className="text-5xl font-black tracking-tight flex items-center justify-center">
+            Creo<span className="text-[#F2B705] font-black text-6xl leading-none -mt-1">+</span>
           </div>
 
-          <CardTitle className="text-2xl text-amber-600 dark:text-amber-400 font-extrabold mt-0">
+          <CardTitle className="text-2xl text-amber-600 dark:text-amber-400 font-extrabold mt-1 tracking-wider uppercase">
             BIOASSET
           </CardTitle>
 
-          <CardDescription className="mt-2">
+          <CardDescription className="mt-1 text-xs sm:text-sm font-medium text-muted-foreground">
             Creamos posibilidades para una mejor salud.
           </CardDescription>
         </CardHeader>
@@ -375,8 +388,19 @@ function LoginScreen() {
                 </div>
               )}
 
-              <Button type="submit" className="w-full bg-[#F2B705] text-black hover:bg-[#DCA004]">
-                Iniciar sesión
+              <Button
+                type="submit"
+                disabled={isLoggingIn}
+                className="w-full bg-[#F2B705] text-black hover:bg-[#DCA004] transition-all font-semibold cursor-pointer"
+              >
+                {isLoggingIn ? (
+                  <span className="inline-flex items-center gap-2">
+                    <ButtonSpinner />
+                    <span>Iniciando sesión...</span>
+                  </span>
+                ) : (
+                  "Iniciar sesión"
+                )}
               </Button>
             </form>
           )}
@@ -425,8 +449,19 @@ function LoginScreen() {
                 </div>
               )}
 
-              <Button type="submit" className="w-full bg-[#F2B705] text-black hover:bg-[#DCA004]">
-                Enviar enlace
+              <Button
+                type="submit"
+                disabled={isRecovering}
+                className="w-full bg-[#F2B705] text-black hover:bg-[#DCA004] transition-all font-semibold cursor-pointer"
+              >
+                {isRecovering ? (
+                  <span className="inline-flex items-center gap-2">
+                    <ButtonSpinner />
+                    <span>Enviando enlace...</span>
+                  </span>
+                ) : (
+                  "Enviar enlace"
+                )}
               </Button>
 
               <div className="text-center mt-2">
@@ -594,9 +629,17 @@ function LoginScreen() {
 
                   <Button
                     type="submit"
-                    className="w-full bg-[#F2B705] text-black hover:bg-[#DCA004]"
+                    disabled={isResetting}
+                    className="w-full bg-[#F2B705] text-black hover:bg-[#DCA004] transition-all font-semibold cursor-pointer"
                   >
-                    Confirmar
+                    {isResetting ? (
+                      <span className="inline-flex items-center gap-2">
+                        <ButtonSpinner />
+                        <span>Confirmando...</span>
+                      </span>
+                    ) : (
+                      "Confirmar"
+                    )}
                   </Button>
                 </form>
               )}
@@ -625,7 +668,7 @@ export function AppShell({
 
   children: ReactNode;
 }) {
-  const { ready, user, logout, theme, setTheme } = useBio();
+  const { ready, isSyncing, user, logout, theme, setTheme } = useBio();
 
   useEffect(() => {
     if (!user) return;
@@ -652,12 +695,15 @@ export function AppShell({
     }
   }, [user, logout]);
 
-  if (!ready) return <div className="min-h-screen bg-background" />;
+  if (!ready) {
+    return <SystemSplashScreen />;
+  }
 
   if (!user) return <LoginScreen />;
 
   return (
     <div className="flex min-h-screen w-full bg-background transition-colors duration-200">
+      <RouteProgressBar />
       <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex h-screen sticky top-0 overflow-hidden">
         <div className="flex-1 overflow-y-auto overscroll-contain py-2">
           <Brand />
@@ -693,7 +739,7 @@ export function AppShell({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 border-b bg-card/90 px-3 py-2.5 backdrop-blur sm:px-6 md:px-8">
-          <div className="flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center justify-between gap-2 sm:gap-4 max-w-[1600px] w-full mx-auto">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <Sheet open={open} onOpenChange={setOpen}>
                 <SheetTrigger asChild>
@@ -769,6 +815,15 @@ export function AppShell({
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {isSyncing && (
+                <div
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#f2b705]/15 border border-[#f2b705]/30 text-[#f2b705] text-[11px] font-medium animate-pulse"
+                  title="Sincronizando registros biomédicos con el servidor..."
+                >
+                  <Activity className="size-3 animate-spin" />
+                  <span>Sincronizando...</span>
+                </div>
+              )}
               <Button
                 variant="ghost"
                 size="icon"
@@ -797,7 +852,9 @@ export function AppShell({
           )}
         </header>
 
-        <main className="flex-1 space-y-4 p-3 sm:space-y-6 sm:p-6 md:p-8">{children}</main>
+        <main className="flex-1 space-y-4 p-3 sm:space-y-6 sm:p-6 md:p-8 max-w-[1600px] w-full mx-auto">
+          {children}
+        </main>
       </div>
     </div>
   );

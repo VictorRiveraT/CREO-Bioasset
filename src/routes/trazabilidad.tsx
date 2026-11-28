@@ -211,73 +211,75 @@ function TrazabilidadPage() {
 
       <Card className="shadow-[var(--shadow-card)] mt-4 overflow-hidden">
         <CardContent className="p-0">
-          <Table className="min-w-[750px]">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Fecha y hora</TableHead>
-                <TableHead>Equipo</TableHead>
-                <TableHead>Traslado</TableHead>
-                <TableHead>Motivo</TableHead>
-                <TableHead>Responsable</TableHead>
-                <TableHead>Observaciones</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {pagedRows.map((m) => {
-                const e = db.equipment.find((x) => x.id === m.equipoId);
-                return (
-                  <TableRow key={m.id}>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">
-                      {formatDateTime(m.fecha)}
-                    </TableCell>
-                    <TableCell>
-                      {e && e.id ? (
-                        <Link
-                          to="/equipos/$id"
-                          params={{ id: encryptUrlParam(e.id) }}
-                          className="font-semibold text-amber-600 dark:text-amber-400 hover:underline"
-                        >
-                          {e.codigo}
-                        </Link>
-                      ) : (
-                        <span className="font-semibold text-muted-foreground">
-                          {e?.codigo || m.equipoId?.substring(0, 8) || "N/A"}
-                        </span>
-                      )}{" "}
-                      <span className="text-muted-foreground">{e?.nombre || ""}</span>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {m.origenId === m.destinoId ? (
-                        <span className="text-xs font-medium text-foreground">
-                          {locationName(m.destinoId)}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                          <span className="text-muted-foreground font-normal">
-                            {m.origenId ? locationName(m.origenId) : "Alta inicial"}
+          <div className="overflow-x-auto">
+            <Table className="min-w-[750px]">
+              <TableHeader>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="pl-4">Fecha y hora</TableHead>
+                  <TableHead>Equipo</TableHead>
+                  <TableHead>Traslado</TableHead>
+                  <TableHead>Motivo</TableHead>
+                  <TableHead>Responsable</TableHead>
+                  <TableHead className="pr-4">Observaciones</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {pagedRows.map((m) => {
+                  const e = db.equipment.find((x) => x.id === m.equipoId);
+                  return (
+                    <TableRow key={m.id}>
+                      <TableCell className="whitespace-nowrap text-muted-foreground pl-4">
+                        {formatDateTime(m.fecha)}
+                      </TableCell>
+                      <TableCell>
+                        {e && e.id ? (
+                          <Link
+                            to="/equipos/$id"
+                            params={{ id: encryptUrlParam(e.id) }}
+                            className="font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                          >
+                            {e.codigo}
+                          </Link>
+                        ) : (
+                          <span className="font-semibold text-muted-foreground">
+                            {e?.codigo || m.equipoId?.substring(0, 8) || "N/A"}
                           </span>
-                          <ArrowRight className="size-3 text-primary shrink-0" />
-                          <span className="text-primary font-semibold">{locationName(m.destinoId)}</span>
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>{m.motivo}</TableCell>
-                    <TableCell>{userName(m.usuarioId)}</TableCell>
-                    <TableCell className="max-w-xs text-muted-foreground">
-                      {m.observaciones || "Sin observaciones"}
+                        )}{" "}
+                        <span className="text-muted-foreground">{e?.nombre || ""}</span>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {m.origenId === m.destinoId ? (
+                          <span className="text-xs font-medium text-foreground">
+                            {locationName(m.destinoId)}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                            <span className="text-muted-foreground font-normal">
+                              {m.origenId ? locationName(m.origenId) : "Alta inicial"}
+                            </span>
+                            <ArrowRight className="size-3 text-primary shrink-0" />
+                            <span className="text-primary font-semibold">{locationName(m.destinoId)}</span>
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell>{m.motivo}</TableCell>
+                      <TableCell>{userName(m.usuarioId)}</TableCell>
+                      <TableCell className="max-w-xs text-muted-foreground pr-4">
+                        {m.observaciones || "Sin observaciones"}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+                {rows.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-10 text-center text-muted-foreground">
+                      No se encontraron movimientos registrados con los filtros aplicados.
                     </TableCell>
                   </TableRow>
-                );
-              })}
-              {rows.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={6} className="py-10 text-center text-muted-foreground">
-                    No se encontraron movimientos registrados con los filtros aplicados.
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
+                )}
+              </TableBody>
+            </Table>
+          </div>
 
           {/* Barra de Paginación (Máximo 10 registros por página) */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3.5 border-t bg-card/60">

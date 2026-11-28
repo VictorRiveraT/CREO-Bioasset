@@ -84,6 +84,7 @@ import {
   CheckCircle,
   Send,
   Building,
+  Loader2,
 } from "lucide-react";
 
 import {
@@ -696,47 +697,56 @@ function UsuariosPage() {
                   <X className="mr-1 size-3.5" /> Limpiar
                 </Button>
               )}
+
+              {loadingReports && (
+                <div className="flex items-center gap-1.5 px-2 text-xs text-muted-foreground animate-pulse shrink-0">
+                  <Loader2 className="size-3.5 animate-spin text-[#f2b705]" />
+                  <span className="hidden sm:inline">Cargando reportes...</span>
+                </div>
+              )}
             </div>
           </div>
         </CardHeader>
 
         <CardContent className="p-0">
-          <Table className="min-w-[750px]">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Nombre / Correo</TableHead>
+          <div className="overflow-x-auto">
+            <Table className="min-w-[750px]">
+              <TableHeader>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="pl-4">Nombre / Correo</TableHead>
 
-                <TableHead>Rol</TableHead>
+                  <TableHead>Rol</TableHead>
 
-                <TableHead>Sede</TableHead>
+                  <TableHead>Sede</TableHead>
 
-                <TableHead>Mantenimientos</TableHead>
+                  <TableHead>Mantenimientos</TableHead>
 
-                <TableHead>Estado</TableHead>
+                  <TableHead>Estado</TableHead>
 
-                {isAdmin && <TableHead className="text-right">Acciones</TableHead>}
-              </TableRow>
-            </TableHeader>
-
-            <TableBody>
-              {pagedUsers.map((u) => (
-                <UserRow
-                  key={u.id}
-                  userItem={u}
-                  sedesList={sedesList}
-                  reportConfig={reportConfigs[u.id]}
-                  onReloadReports={loadReportConfigs}
-                />
-              ))}
-              {filteredUsers.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={isAdmin ? 6 : 5} className="py-10 text-center text-muted-foreground">
-                    No se encontraron usuarios con los filtros aplicados.
-                  </TableCell>
+                  {isAdmin && <TableHead className="text-right pr-4">Acciones</TableHead>}
                 </TableRow>
-              )}
-            </TableBody>
-          </Table>
+              </TableHeader>
+
+              <TableBody>
+                {pagedUsers.map((u) => (
+                  <UserRow
+                    key={u.id}
+                    userItem={u}
+                    sedesList={sedesList}
+                    reportConfig={reportConfigs[u.id]}
+                    onReloadReports={loadReportConfigs}
+                  />
+                ))}
+                {filteredUsers.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={isAdmin ? 6 : 5} className="py-10 text-center text-muted-foreground">
+                      No se encontraron usuarios con los filtros aplicados.
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
 
           {/* Barra de Paginación (Máximo 10 registros por página) */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3.5 border-t bg-card/60">

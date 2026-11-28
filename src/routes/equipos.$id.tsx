@@ -23,6 +23,7 @@ import {
   HeartPulse,
 } from "lucide-react";
 import { AppShell } from "@/components/bioasset/AppShell";
+import { EquipmentDetailSkeleton } from "@/components/bioasset/LoadingScreen";
 import { EquipmentDialog, MaintenanceDialog, MovementDialog } from "@/components/bioasset/dialogs";
 import { ImagePreviewDialog } from "@/components/bioasset/image-preview-dialog";
 import {
@@ -148,8 +149,11 @@ function DetalleEquipo() {
 
   if (loading) {
     return (
-      <AppShell title="Cargando...">
-        <p className="text-muted-foreground py-8 text-center">Cargando datos del equipo...</p>
+      <AppShell
+        title="Cargando equipo..."
+        description="Recuperando especificaciones técnicas, trazabilidad e historial"
+      >
+        <EquipmentDetailSkeleton />
       </AppShell>
     );
   }

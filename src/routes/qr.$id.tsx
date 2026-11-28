@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Phone, QrCode, LogIn, AlertTriangle, ArrowLeft } from "lucide-react";
 import { useBio } from "@/lib/bioasset/store";
 import { Scanner } from "@yudiel/react-qr-scanner";
+import { PublicQrSkeleton } from "@/components/bioasset/LoadingScreen";
 
 export const Route = createFileRoute("/qr/$id")({
   component: PublicQRPage,
@@ -97,11 +98,7 @@ function PublicQRPage() {
   };
 
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-muted/30">
-        <p className="text-muted-foreground">Cargando datos del equipo...</p>
-      </div>
-    );
+    return <PublicQrSkeleton />;
   }
 
   return (

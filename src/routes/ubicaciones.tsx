@@ -524,9 +524,10 @@ function UbicacionesPage() {
                             </AccordionTrigger>
 
                             <AccordionContent className="p-0">
-                              <Table className="min-w-[650px]">
-                                <TableHeader>
-                                  <TableRow>
+                              <div className="overflow-x-auto">
+                                <Table className="min-w-[650px]">
+                                  <TableHeader>
+                                    <TableRow className="bg-muted/30">
                                     <TableHead className="pl-4">Área / Especialidad</TableHead>
 
                                     <TableHead>Descripción</TableHead>
@@ -664,6 +665,7 @@ function UbicacionesPage() {
                                   )}
                                 </TableBody>
                               </Table>
+                            </div>
 
                               {canEdit("ubicaciones") && (
                                 <div className="p-3 border-t border-border/50 bg-muted/10 flex justify-end">

@@ -463,22 +463,22 @@ function EquiposPage() {
           </div>
 
           {/* Vista Desktop / Tablet: Tabla Completa (md:block) */}
-          <div className="hidden md:block">
+          <div className="hidden md:block overflow-x-auto">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>Código</TableHead>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="pl-4">Código</TableHead>
                   <TableHead>Nombre</TableHead>
                   <TableHead>Ubicación</TableHead>
                   <TableHead>Estado</TableHead>
                   <TableHead>Próx. mantenimiento</TableHead>
-                  <TableHead className="text-right">Acciones</TableHead>
+                  <TableHead className="text-right pr-4">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {pagedRows.map((e) => (
                   <TableRow key={e.id}>
-                    <TableCell className="font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                    <TableCell className="font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap pl-4">
                       <div className="flex items-center gap-1.5">
                         <span>{e.codigo}</span>
                         {(() => {
@@ -551,7 +551,7 @@ function EquiposPage() {
                         );
                       })()}
                     </TableCell>
-                    <TableCell className="text-right whitespace-nowrap">
+                    <TableCell className="text-right whitespace-nowrap pr-4">
                       <div className="flex items-center justify-end gap-2">
                         <IncidentDialog
                           equipoId={e.id}
