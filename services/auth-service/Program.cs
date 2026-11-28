@@ -1363,9 +1363,9 @@ public record LoginDto(string email, string password);
 
 public record UsuarioDto(string nombre, string email, string? password, string rol, string permisos, string? sede, DateTime? accesoHasta, string? sedeTemporal, DateTime? sedeTemporalHasta, string? clase = null);
 
-public record BulkUserItem(string email, string? nombre, string? rol, string? sede, string? clase, string? password);
-public record BulkRegisterDto(List<BulkUserItem> usuarios, string? defaultRol, string? defaultSede, string? defaultClase, string? defaultPassword);
-public record BulkDeleteDto(List<Guid> ids);
+public record BulkUserItem(string email, string? nombre = null, string? rol = null, string? sede = null, string? clase = null, string? password = null);
+public record BulkRegisterDto(List<BulkUserItem>? usuarios = null, string? defaultRol = null, string? defaultSede = null, string? defaultClase = null, string? defaultPassword = null);
+public record BulkDeleteDto(List<Guid>? ids = null);
 
 public static class PasswordSecurity {
     public static string Hash(string password) => BCrypt.Net.BCrypt.HashPassword(password);
