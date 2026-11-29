@@ -111,9 +111,9 @@ export function BulkEquipmentDialog({ trigger }: BulkEquipmentDialogProps) {
   }, [validatedRows, filterTab]);
 
   // Manejador de descarga de la plantilla Excel
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
     try {
-      downloadInventoryTemplate({
+      await downloadInventoryTemplate({
         categorias,
         locations: db.locations || [],
         clasesActivo,

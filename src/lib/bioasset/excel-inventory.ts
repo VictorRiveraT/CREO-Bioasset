@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs";
 import * as XLSX from "xlsx";
 import { Equipment, Location } from "./types";
 
@@ -40,9 +41,9 @@ export interface ValidationSummary {
 }
 
 // -------------------------------------------------------------
-// 1. GENERACIÓN DE PLANTILLA EXCEL (.xlsx)
+// 1. GENERACIÓN DE PLANTILLA EXCEL ELEGANTE Y PROFESIONAL (.xlsx)
 // -------------------------------------------------------------
-export function downloadInventoryTemplate(options: {
+export async function downloadInventoryTemplate(options: {
   categorias: string[];
   locations: Location[];
   clasesActivo?: { valor: string; prefijo: string }[];
@@ -66,12 +67,12 @@ export function downloadInventoryTemplate(options: {
   const catList = categorias.length > 0 ? categorias : [
     "Diagnóstico por imagen",
     "Monitoreo",
-    "Soporte de vida",
+    "Soporte vital",
     "Laboratorio",
-    "Quirúrgico",
+    "Quirófano",
     "Terapia",
     "Mobiliario Clínico",
-    "Informática Médica",
+    "Tecnológico / TI",
   ];
 
   const clasesList = clasesActivo && clasesActivo.length > 0 ? clasesActivo.map((c) => c.valor) : [
@@ -84,7 +85,82 @@ export function downloadInventoryTemplate(options: {
   const estadosList = ["Operativo", "En mantenimiento", "Inoperativo", "Fuera de servicio"];
   const criticidadList = ["Alta", "Media", "Baja"];
 
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "CREO+ BioAsset";
+  workbook.lastModifiedBy = "CREO+ BioAsset System";
+  workbook.created = new Date();
+  workbook.modified = new Date();
+
+  // Estilos reutilizables
+  const thinBorder: Partial<ExcelJS.Borders> = {
+    top: { style: "thin", color: { argb: "FFCBD5E1" } },
+    left: { style: "thin", color: { argb: "FFCBD5E1" } },
+    bottom: { style: "thin", color: { argb: "FFCBD5E1" } },
+    right: { style: "thin", color: { argb: "FFCBD5E1" } },
+  };
+
+  const headerBorder: Partial<ExcelJS.Borders> = {
+    top: { style: "medium", color: { argb: "FF0F172A" } },
+    left: { style: "thin", color: { argb: "FF475569" } },
+    bottom: { style: "medium", color: { argb: "FFF59E0B" } }, // Borde inferior ámbar
+    right: { style: "thin", color: { argb: "FF475569" } },
+  };
+
+  // =============================================================
   // HOJA 1: Equipos_Plantilla
+  // =============================================================
+  const ws1 = workbook.addWorksheet("Equipos_Plantilla", {
+    views: [{ showGridLines: true }],
+  });
+
+  // Configurar anchos de columna
+  ws1.columns = [
+    { key: "codigo", width: 26 },
+    { key: "nombre", width: 36 },
+    { key: "clase", width: 24 },
+    { key: "categoria", width: 28 },
+    { key: "marca", width: 20 },
+    { key: "modelo", width: 20 },
+    { key: "serie", width: 22 },
+    { key: "sede", width: 22 },
+    { key: "ubicacion", width: 28 },
+    { key: "estado", width: 18 },
+    { key: "criticidad", width: 16 },
+    { key: "fechaAdq", width: 24 },
+    { key: "proxMant", width: 24 },
+  ];
+
+  // FILA 1: Banner Principal Corporativo
+  ws1.mergeCells("A1:M1");
+  const bannerCell = ws1.getCell("A1");
+  bannerCell.value = "🏥  CREO+ BIOASSET  •  PLANTILLA OFICIAL DE CARGA MASIVA DE INVENTARIO";
+  bannerCell.font = { name: "Segoe UI", size: 13, bold: true, color: { argb: "FFFFFFFF" } };
+  bannerCell.alignment = { vertical: "middle", horizontal: "center" };
+  bannerCell.fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: "FF0F172A" }, // Azul Oscuro / Slate
+  };
+  ws1.getRow(1).height = 36;
+
+  // FILA 2: Barra de Guía e Instrucciones
+  ws1.mergeCells("A2:M2");
+  const infoCell = ws1.getCell("A2");
+  infoCell.value =
+    "💡 Complete los campos obligatorios marcados con (*). Consulte la hoja 'Catalogos_Guia' para ver las categorías, sedes y estados exactos del sistema.";
+  infoCell.font = { name: "Segoe UI", size: 9.5, italic: true, color: { argb: "FF334155" } };
+  infoCell.alignment = { vertical: "middle", horizontal: "center" };
+  infoCell.fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: "FFF1F5F9" }, // Gris Suave
+  };
+  ws1.getRow(2).height = 22;
+
+  // FILA 3: Espaciador
+  ws1.getRow(3).height = 8;
+
+  // FILA 4: Encabezados de Columna
   const headers = [
     "Codigo Patrimonial (*)",
     "Nombre del Equipo (*)",
@@ -101,6 +177,33 @@ export function downloadInventoryTemplate(options: {
     "Proximo Mantenimiento (YYYY-MM-DD)",
   ];
 
+  const headerRow = ws1.getRow(4);
+  headerRow.height = 30;
+  headers.forEach((h, idx) => {
+    const colNumber = idx + 1;
+    const cell = headerRow.getCell(colNumber);
+    cell.value = h;
+    const isRequired = h.includes("(*)");
+
+    cell.font = {
+      name: "Segoe UI",
+      size: 10,
+      bold: true,
+      color: { argb: isRequired ? "FFFFFFFF" : "FFE2E8F0" },
+    };
+    cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: isRequired ? "FF1E293B" : "FF334155" },
+    };
+    cell.border = headerBorder;
+  });
+
+  // FILAS 5 y 6: Datos de Ejemplo Realistas
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const nextMantStr = new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10);
+
   const sampleRows = [
     [
       "BM-901",
@@ -114,8 +217,8 @@ export function downloadInventoryTemplate(options: {
       defaultLoc,
       "Operativo",
       "Alta",
-      new Date().toISOString().slice(0, 10),
-      new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10),
+      todayStr,
+      nextMantStr,
     ],
     [
       "BM-902",
@@ -129,102 +232,261 @@ export function downloadInventoryTemplate(options: {
       filteredLocs[1]?.nombre || defaultLoc,
       "Operativo",
       "Media",
-      new Date().toISOString().slice(0, 10),
-      new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10),
+      todayStr,
+      nextMantStr,
     ],
   ];
 
-  const wsTemplateData = [headers, ...sampleRows];
-  const wsTemplate = XLSX.utils.aoa_to_sheet(wsTemplateData);
+  sampleRows.forEach((rowValues, sIdx) => {
+    const rowNum = 5 + sIdx;
+    const row = ws1.getRow(rowNum);
+    row.height = 22;
+    rowValues.forEach((val, cIdx) => {
+      const cell = row.getCell(cIdx + 1);
+      cell.value = val;
+      cell.font = { name: "Segoe UI", size: 9.5, italic: true, color: { argb: "FF475569" } };
+      cell.alignment = {
+        vertical: "middle",
+        horizontal: cIdx === 0 || cIdx === 6 || cIdx === 11 || cIdx === 12 ? "center" : "left",
+      };
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFF8FAFC" }, // Fondo sutil para distinguir ejemplos
+      };
+      cell.border = thinBorder;
+    });
+  });
 
-  // Anchos de columna automáticos y legibles
-  wsTemplate["!cols"] = [
-    { wch: 24 }, // Codigo
-    { wch: 32 }, // Nombre
-    { wch: 22 }, // Clase
-    { wch: 26 }, // Categoria
-    { wch: 18 }, // Marca
-    { wch: 18 }, // Modelo
-    { wch: 20 }, // Serie
-    { wch: 20 }, // Sede
-    { wch: 26 }, // Ubicacion
-    { wch: 16 }, // Estado
-    { wch: 14 }, // Criticidad
-    { wch: 28 }, // Fecha Adq
-    { wch: 32 }, // Prox Mant
+  // FILAS 7 a 30: Filas en blanco pre-estilizadas para que el usuario empiece a escribir
+  for (let r = 7; r <= 30; r++) {
+    const row = ws1.getRow(r);
+    row.height = 22;
+    for (let c = 1; c <= 13; c++) {
+      const cell = row.getCell(c);
+      cell.font = { name: "Segoe UI", size: 10, color: { argb: "FF0F172A" } };
+      cell.alignment = {
+        vertical: "middle",
+        horizontal: c === 1 || c === 7 || c === 10 || c === 11 || c === 12 || c === 13 ? "center" : "left",
+      };
+      cell.border = thinBorder;
+
+      // Validación desplegable nativa de Excel en columnas estándar
+      if (c === 3) {
+        // Clase de Activo
+        cell.dataValidation = {
+          type: "list",
+          allowBlank: true,
+          formulae: [`"${clasesList.join(",")}"`],
+        };
+      } else if (c === 10) {
+        // Estado
+        cell.dataValidation = {
+          type: "list",
+          allowBlank: false,
+          formulae: [`"${estadosList.join(",")}"`],
+        };
+      } else if (c === 11) {
+        // Criticidad
+        cell.dataValidation = {
+          type: "list",
+          allowBlank: true,
+          formulae: [`"${criticidadList.join(",")}"`],
+        };
+      }
+    }
+  }
+
+  // =============================================================
+  // HOJA 2: Catalogos_Guia (Tarjetas visuales organizadas)
+  // =============================================================
+  const ws2 = workbook.addWorksheet("Catalogos_Guia", {
+    views: [{ showGridLines: true }],
+  });
+
+  ws2.columns = [
+    { key: "colA", width: 32 }, // Categorías
+    { key: "colB", width: 4 },  // Separador
+    { key: "colC", width: 22 }, // Sede
+    { key: "colD", width: 28 }, // Ubicación
+    { key: "colE", width: 4 },  // Separador
+    { key: "colF", width: 24 }, // Clase
+    { key: "colG", width: 4 },  // Separador
+    { key: "colH", width: 20 }, // Estado
+    { key: "colI", width: 14 }, // Criticidad
+    { key: "colJ", width: 4 },  // Separador
+    { key: "colK", width: 55 }, // Consejos
   ];
 
-  // HOJA 2: Catalogos_Guia (Catálogo dinámico actual)
-  const maxRows = Math.max(
+  // FILA 1: Banner Principal Guía
+  ws2.mergeCells("A1:K1");
+  const guideBanner = ws2.getCell("A1");
+  guideBanner.value = "📋  CATÁLOGOS OFICIALES DEL SISTEMA Y REGLAS DE IMPORTACIÓN";
+  guideBanner.font = { name: "Segoe UI", size: 13, bold: true, color: { argb: "FFFFFFFF" } };
+  guideBanner.alignment = { vertical: "middle", horizontal: "center" };
+  guideBanner.fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: "FF0F172A" },
+  };
+  ws2.getRow(1).height = 36;
+
+  // FILA 2: Sub-banner
+  ws2.mergeCells("A2:K2");
+  const guideSub = ws2.getCell("A2");
+  guideSub.value =
+    "Estos catálogos reflejan en tiempo real las categorías, sedes y parámetros actualmente activos en la plataforma CREO+ BioAsset.";
+  guideSub.font = { name: "Segoe UI", size: 9.5, italic: true, color: { argb: "FF64748B" } };
+  guideSub.alignment = { vertical: "middle", horizontal: "center" };
+  guideSub.fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: "FFF8FAFC" },
+  };
+  ws2.getRow(2).height = 22;
+
+  // FILA 3: Espaciador
+  ws2.getRow(3).height = 8;
+
+  // FILA 4: Encabezados de Tarjetas de Catálogo con Colores Temáticos
+  const cardHeaders = [
+    { col: "A", text: "🏷️ CATEGORÍAS REGISTRADAS", color: "FF0284C7" }, // Sky Blue
+    { col: "C", text: "SEDE", color: "FF059669" }, // Emerald
+    { col: "D", text: "UBICACIÓN / SERVICIO", color: "FF059669" }, // Emerald
+    { col: "F", text: "📦 CLASE DE ACTIVO", color: "FF7C3AED" }, // Purple
+    { col: "H", text: "ESTADO", color: "FFD97706" }, // Amber
+    { col: "I", text: "CRITICIDAD", color: "FFD97706" }, // Amber
+    { col: "K", text: "📌 REGLAS Y RECOMENDACIONES", color: "FF1E293B" }, // Slate
+  ];
+
+  const guideHeaderRow = ws2.getRow(4);
+  guideHeaderRow.height = 28;
+  cardHeaders.forEach((ch) => {
+    const cell = ws2.getCell(`${ch.col}4`);
+    cell.value = ch.text;
+    cell.font = { name: "Segoe UI", size: 9.5, bold: true, color: { argb: "FFFFFFFF" } };
+    cell.alignment = { vertical: "middle", horizontal: "center" };
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: ch.color },
+    };
+    cell.border = thinBorder;
+  });
+
+  const tips = [
+    "1. Las columnas con asterisco (*) son de llenado obligatorio.",
+    "2. 'Codigo Patrimonial' debe ser único en toda la red hospitalaria.",
+    "3. 'Numero de Serie' es opcional, pero si se ingresa no debe repetirse.",
+    "4. Formato de fechas recomendado: YYYY-MM-DD (ejemplo: 2026-06-30).",
+    "5. Si 'Fecha Adquisicion' se deja vacía, se asignará la fecha del día.",
+    "6. Si 'Proximo Mantenimiento' se deja vacío, se programará a 6 meses.",
+    "7. Al cargar el archivo podrás editar cualquier dato antes de guardar.",
+  ];
+
+  const maxRowsGuide = Math.max(
     catList.length,
     filteredLocs.length,
     clasesList.length,
     estadosList.length,
     criticidadList.length,
-    6
+    tips.length
   );
 
-  const guiaRows: any[][] = [
-    [
-      "CATEGORÍAS OFICIALES",
-      "",
-      "SEDE",
-      "UBICACIÓN / SERVICIO",
-      "",
-      "CLASE DE ACTIVO",
-      "",
-      "ESTADOS VÁLIDOS",
-      "",
-      "CRITICIDAD",
-      "",
-      "RECOMENDACIONES IMPORTANTES",
-    ],
-  ];
+  for (let i = 0; i < maxRowsGuide; i++) {
+    const rowNum = 5 + i;
+    const row = ws2.getRow(rowNum);
+    row.height = 20;
+    const isEven = i % 2 === 0;
+    const rowBgColor = isEven ? "FFFFFFFF" : "FFF8FAFC";
 
-  const tips = [
-    "1. Las columnas con (*) son estrictamente obligatorias.",
-    "2. El 'Codigo Patrimonial' debe ser único en todo el inventario hospitalario.",
-    "3. Si completas 'Numero de Serie', este no debe repetirse en otros equipos.",
-    "4. Formato de fechas recomendado: YYYY-MM-DD (ej: 2026-06-30).",
-    "5. Si dejas 'Fecha Adquisicion' vacía, el sistema asignará la fecha actual.",
-    "6. Si dejas 'Proximo Mantenimiento' vacío, se programará a 6 meses de la adquisición.",
-  ];
+    // Categorías (Col A)
+    const catVal = catList[i] || "";
+    if (catVal) {
+      const c = row.getCell("A");
+      c.value = catVal;
+      c.font = { name: "Segoe UI", size: 9.5, color: { argb: "FF0F172A" } };
+      c.alignment = { vertical: "middle", horizontal: "left" };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBgColor } };
+      c.border = thinBorder;
+    }
 
-  for (let i = 0; i < maxRows; i++) {
-    const cat = catList[i] || "";
+    // Sedes y Ubicaciones (Col C y D)
     const loc = filteredLocs[i];
-    const sede = loc?.sede || "";
-    const ubi = loc?.nombre || "";
-    const clase = clasesList[i] || "";
-    const est = estadosList[i] || "";
-    const crit = criticidadList[i] || "";
-    const tip = tips[i] || "";
+    if (loc) {
+      const cSede = row.getCell("C");
+      cSede.value = loc.sede || "Sede Principal";
+      cSede.font = { name: "Segoe UI", size: 9.5, color: { argb: "FF0F172A" } };
+      cSede.alignment = { vertical: "middle", horizontal: "left" };
+      cSede.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBgColor } };
+      cSede.border = thinBorder;
 
-    guiaRows.push([cat, "", sede, ubi, "", clase, "", est, "", crit, "", tip]);
+      const cUbi = row.getCell("D");
+      cUbi.value = loc.nombre || "";
+      cUbi.font = { name: "Segoe UI", size: 9.5, color: { argb: "FF0F172A" } };
+      cUbi.alignment = { vertical: "middle", horizontal: "left" };
+      cUbi.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBgColor } };
+      cUbi.border = thinBorder;
+    }
+
+    // Clase de Activo (Col F)
+    const claseVal = clasesList[i] || "";
+    if (claseVal) {
+      const c = row.getCell("F");
+      c.value = claseVal;
+      c.font = { name: "Segoe UI", size: 9.5, color: { argb: "FF0F172A" } };
+      c.alignment = { vertical: "middle", horizontal: "left" };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBgColor } };
+      c.border = thinBorder;
+    }
+
+    // Estados (Col H)
+    const estVal = estadosList[i] || "";
+    if (estVal) {
+      const c = row.getCell("H");
+      c.value = estVal;
+      c.font = { name: "Segoe UI", size: 9.5, color: { argb: "FF0F172A" } };
+      c.alignment = { vertical: "middle", horizontal: "center" };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBgColor } };
+      c.border = thinBorder;
+    }
+
+    // Criticidad (Col I)
+    const critVal = criticidadList[i] || "";
+    if (critVal) {
+      const c = row.getCell("I");
+      c.value = critVal;
+      c.font = { name: "Segoe UI", size: 9.5, color: { argb: "FF0F172A" } };
+      c.alignment = { vertical: "middle", horizontal: "center" };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBgColor } };
+      c.border = thinBorder;
+    }
+
+    // Tips (Col K)
+    const tipVal = tips[i] || "";
+    if (tipVal) {
+      const c = row.getCell("K");
+      c.value = tipVal;
+      c.font = { name: "Segoe UI", size: 9, color: { argb: "FF334155" } };
+      c.alignment = { vertical: "middle", horizontal: "left" };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rowBgColor } };
+      c.border = thinBorder;
+    }
   }
 
-  const wsGuia = XLSX.utils.aoa_to_sheet(guiaRows);
-  wsGuia["!cols"] = [
-    { wch: 30 }, // Cat
-    { wch: 4 },
-    { wch: 20 }, // Sede
-    { wch: 26 }, // Ubicacion
-    { wch: 4 },
-    { wch: 24 }, // Clase
-    { wch: 4 },
-    { wch: 18 }, // Estado
-    { wch: 4 },
-    { wch: 14 }, // Criticidad
-    { wch: 4 },
-    { wch: 60 }, // Tips
-  ];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, wsTemplate, "Equipos_Plantilla");
-  XLSX.utils.book_append_sheet(wb, wsGuia, "Catalogos_Guia");
-
-  const todayStr = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(wb, `Plantilla_Carga_Inventario_${todayStr}.xlsx`);
+  // Descargar el archivo en el navegador
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `Plantilla_Carga_Inventario_${todayStr}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 // -------------------------------------------------------------
@@ -254,7 +516,7 @@ export async function parseInventoryExcel(file: File): Promise<RawEquipmentRow[]
 
   // Localizar la fila del encabezado (primera fila que contenga 'codigo' o 'nombre')
   let headerRowIndex = -1;
-  for (let i = 0; i < Math.min(rawRows.length, 10); i++) {
+  for (let i = 0; i < Math.min(rawRows.length, 12); i++) {
     const rowStr = rawRows[i].map((c) => String(c || "").toLowerCase()).join(" ");
     if (
       (rowStr.includes("codigo") || rowStr.includes("código") || rowStr.includes("patrimonial")) &&
@@ -338,12 +600,12 @@ export async function parseInventoryExcel(file: File): Promise<RawEquipmentRow[]
 
   for (let r = headerRowIndex + 1; r < rawRows.length; r++) {
     const row = rawRows[r];
-    if (!row || row.every((c) => !String(c || "").trim())) continue; // Saltar filas completamente vacías
+    if (!row || row.every((c) => !String(c || "").trim())) continue;
 
     const codigo = getCell(row, "codigo");
     const nombre = getCell(row, "nombre");
 
-    // Si ambos código y nombre están vacíos, probablemente es una fila vacía o nota al final
+    // Si ambos código y nombre están vacíos, probablemente es una fila vacía
     if (!codigo && !nombre) continue;
 
     const fechaAdq = normalizeDate(getCell(row, "fechaAdquisicion"), 0);
@@ -387,7 +649,6 @@ export function validateInventoryRows(
 ): { validatedRows: ValidatedEquipmentRow[]; summary: ValidationSummary } {
   const { existingEquipment, locations, categorias, allowedSedes = [], isGlobal = true } = options;
 
-  // Mapas en memoria para validación rápida
   const existingCodigosMap = new Map<string, Equipment>();
   const existingSeriesMap = new Map<string, Equipment>();
 
@@ -396,7 +657,6 @@ export function validateInventoryRows(
     if (eq.serie && eq.serie.trim()) existingSeriesMap.set(eq.serie.trim().toLowerCase(), eq);
   });
 
-  // Conteo de repeticiones dentro del lote (para detectar duplicados en el mismo archivo)
   const batchCodigoCounts = new Map<string, number>();
   const batchSerieCounts = new Map<string, number>();
 
@@ -408,7 +668,6 @@ export function validateInventoryRows(
     if (sNorm) batchSerieCounts.set(sNorm, (batchSerieCounts.get(sNorm) || 0) + 1);
   });
 
-  // Lista de sedes disponibles y normalizadas en el sistema
   const systemSedes = Array.from(new Set(locations.map((l) => (l.sede || "Sede Principal").trim())));
   const normalizedSystemSedes = new Map<string, string>();
   systemSedes.forEach((s) => normalizedSystemSedes.set(s.toLowerCase(), s));
@@ -508,7 +767,6 @@ export function validateInventoryRows(
         });
       }
 
-      // Verificación de permisos granulares por sede
       if (!isGlobal) {
         const isAllowed = allowedSedesNorm.some((as) => as === cleanSede.toLowerCase());
         if (!isAllowed) {
@@ -530,7 +788,6 @@ export function validateInventoryRows(
         message: "La ubicación o servicio hospitalario es obligatorio.",
       });
     } else {
-      // Buscar coincidencia en locations
       const possibleLocs = locations.filter((l) => {
         const nameMatch = l.nombre.trim().toLowerCase() === cleanUbi.toLowerCase();
         if (!nameMatch) return false;
@@ -543,7 +800,6 @@ export function validateInventoryRows(
       if (possibleLocs.length > 0) {
         matchedLocationId = possibleLocs[0].id;
       } else {
-        // ¿Existe con ese nombre pero en otra sede?
         const otherSedeLoc = locations.find((l) => l.nombre.trim().toLowerCase() === cleanUbi.toLowerCase());
         if (otherSedeLoc && resolvedSede) {
           issues.push({
@@ -572,7 +828,6 @@ export function validateInventoryRows(
         message: "Sin categoría asignada. Se asignará 'General'.",
       });
     } else if (categorias.length > 0 && !categoriasNorm.has(cleanCat.toLowerCase())) {
-      // Sugerencia de categoría similar
       const foundSimilar = categorias.find((c) =>
         c.toLowerCase().includes(cleanCat.toLowerCase()) || cleanCat.toLowerCase().includes(c.toLowerCase())
       );
@@ -626,7 +881,6 @@ export function validateInventoryRows(
       }
     }
 
-    // DETERMINACIÓN DE ESTADO DE LA FILA
     const hasError = issues.some((i) => i.type === "error");
     const hasWarning = issues.some((i) => i.type === "warning");
 
@@ -652,7 +906,6 @@ export function validateInventoryRows(
   });
 
   const total = validatedRows.length;
-  // Se puede importar si no hay errores bloqueantes y al menos 1 fila es válida o con advertencia
   const canImport = total > 0 && errorCount === 0;
 
   return {
