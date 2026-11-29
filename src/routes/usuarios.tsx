@@ -265,7 +265,7 @@ function UsuariosPage() {
         rol,
         emailVerified: false,
         permisos,
-        sede,
+        sede: sede || "Todas",
         clase: clase ? clase.trim() : undefined,
         accesoHasta: accesoHasta ? new Date(accesoHasta).toISOString() : undefined,
         sedeTemporal: JSON.stringify(accesosExtra),
@@ -1497,7 +1497,7 @@ function UserRow({
       // expiración de cuenta y permisos asignados por administración.
       // Si no es administrador global, tampoco puede alterar accesos temporales ni sedes.
       const finalRol = isSelf ? userItem.rol : rol;
-      const finalSede = isSelf || !isGlobalAdmin ? userItem.sede : sede;
+      const finalSede = isSelf || !isGlobalAdmin ? (userItem.sede || "Todas") : (sede || "Todas");
       const finalSedeTemporal =
         isSelf || !isGlobalAdmin ? userItem.sedeTemporal : JSON.stringify(accesosExtra);
       const finalAccesoHasta =
@@ -1992,7 +1992,7 @@ function UserRow({
                             <input
                               type="checkbox"
                               checked={permisos[k]?.view ?? false}
-                              disabled={isSuperAdmin || isSelf}
+                              disabled={isSelf}
                               onChange={(e) =>
                                 setPermisos({
                                   ...permisos,
@@ -2006,7 +2006,7 @@ function UserRow({
                             <input
                               type="checkbox"
                               checked={permisos[k]?.edit ?? false}
-                              disabled={isSuperAdmin || isSelf}
+                              disabled={isSelf}
                               onChange={(e) =>
                                 setPermisos({
                                   ...permisos,

@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  ShieldAlert,
 } from "lucide-react";
 import { AppShell } from "@/components/bioasset/AppShell";
 import { MovementDialog } from "@/components/bioasset/dialogs";
@@ -54,7 +55,26 @@ export const Route = createFileRoute("/trazabilidad")({
 const PAGE_SIZE = 10;
 
 function TrazabilidadPage() {
-  const { db, locationName, userName, userObject, canEdit } = useBio();
+  const { db, locationName, userName, userObject, canView, canEdit } = useBio();
+
+  if (!canView("movimientos")) {
+    return (
+      <AppShell title="Trazabilidad" description="Historial de traslados">
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
+            <ShieldAlert className="size-10" />
+          </div>
+          <h2 className="text-xl font-semibold">Acceso restringido</h2>
+          <p className="mt-2 text-sm text-muted-foreground max-w-md">
+            No tienes permisos para visualizar los movimientos o traslados de equipos.
+          </p>
+          <Button asChild className="mt-6" variant="outline">
+            <Link to="/">Volver al Inicio</Link>
+          </Button>
+        </div>
+      </AppShell>
+    );
+  }
   const [q, setQ] = useState("");
   const [ubi, setUbi] = useState("todas");
   const [ubiMode, setUbiMode] = useState<"destino" | "origen" | "ambas">("destino");

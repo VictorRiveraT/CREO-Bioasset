@@ -214,10 +214,6 @@ export function parseUserPermisos(u: any): UserPermissions {
 
   const defaultForRole = DEFAULT_PERMISSIONS[normalizedRol as Role] || DEFAULT_PERMISSIONS.asistencial;
 
-  if (normalizedRol === "admin" || normalizedRol === "administrador") {
-    return DEFAULT_PERMISSIONS.admin;
-  }
-
   let raw = u?.permisos;
   if (typeof raw === "string" && raw !== "{}") {
     try {
@@ -534,7 +530,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
 
       setDb({
         users: rawUsers.map((u: any) => {
-          let uSede = (u.sede || "").trim();
+          let uSede = (u.sede || "Todas").trim();
           if (uSede.toLowerCase() === "surco") {
             uSede = "Santiago de Surco";
           }
@@ -623,7 +619,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
           ) {
             throw new Error("force_reset");
           }
-          let uSede = (res.user.sede || "").trim();
+          let uSede = (res.user.sede || "Todas").trim();
           if (uSede.toLowerCase() === "surco") {
             uSede = "Santiago de Surco";
           }
@@ -656,7 +652,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
         if (typeof window !== "undefined") {
           sessionStorage.removeItem(`bioasset_toast_shown_${res.user.id}`);
         }
-        let uSede = (res.user.sede || "").trim();
+        let uSede = (res.user.sede || "Todas").trim();
         if (uSede.toLowerCase() === "surco") {
           uSede = "Santiago de Surco";
         }
@@ -695,7 +691,7 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const userSedeRaw = (user?.sede || "").trim();
+  const userSedeRaw = (user?.sede || "Todas").trim();
   const isGlobalSedeUser =
     ((user?.rol || "").toLowerCase() === "admin" &&
       (!userSedeRaw || userSedeRaw.toLowerCase().includes("todas"))) ||
@@ -943,13 +939,19 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
     isEstudiante: (user?.rol || "").toLowerCase() === "estudiante",
 
     canView: (mod) => {
-      if ((user?.rol || "").toLowerCase() === "admin" || (user?.rol || "").toLowerCase() === "administrador") return true;
-      return user?.permisos?.[mod]?.view ?? false;
+      const explicit = user?.permisos?.[mod]?.view;
+      if (explicit !== undefined) return explicit;
+      const r = (user?.rol || "").toLowerCase();
+      if (r === "admin" || r === "administrador") return true;
+      return false;
     },
 
     canEdit: (mod) => {
-      if ((user?.rol || "").toLowerCase() === "admin" || (user?.rol || "").toLowerCase() === "administrador") return true;
-      return user?.permisos?.[mod]?.edit ?? false;
+      const explicit = user?.permisos?.[mod]?.edit;
+      if (explicit !== undefined) return explicit;
+      const r = (user?.rol || "").toLowerCase();
+      if (r === "admin" || r === "administrador") return true;
+      return false;
     },
 
     addEquipment: async (e) => {

@@ -85,9 +85,11 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
     var sede = ctx.User.FindFirst("sede")?.Value;
     if (!string.IsNullOrEmpty(sede)) {
         var sl = sede.Trim().ToLower();
-        list.Add(sl);
-        if (sl == "surco") list.Add("santiago de surco");
-        if (sl == "santiago de surco") list.Add("surco");
+        if (sl != "todas" && !sl.Contains("todas")) {
+            list.Add(sl);
+            if (sl == "surco") list.Add("santiago de surco");
+            if (sl == "santiago de surco") list.Add("surco");
+        }
     }
     var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
     if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
@@ -97,9 +99,11 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
             if (temp != null) {
                 foreach (var s in temp) {
                     var sl = s.Trim().ToLower();
-                    list.Add(sl);
-                    if (sl == "surco") list.Add("santiago de surco");
-                    if (sl == "santiago de surco") list.Add("surco");
+                    if (sl != "todas" && !sl.Contains("todas")) {
+                        list.Add(sl);
+                        if (sl == "surco") list.Add("santiago de surco");
+                        if (sl == "santiago de surco") list.Add("surco");
+                    }
                 }
             }
         } catch {}
@@ -107,17 +111,19 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
             var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
             foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
                 if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                    bool expired = false;
-                    if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
-                        if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
-                            expired = true;
+                    var sl = s.GetString()!.Trim().ToLower();
+                    if (sl != "todas" && !sl.Contains("todas")) {
+                        bool expired = false;
+                        if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
+                            if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
+                                expired = true;
+                            }
                         }
-                    }
-                    if (!expired) {
-                        var sl = s.GetString()!.Trim().ToLower();
-                        list.Add(sl);
-                        if (sl == "surco") list.Add("santiago de surco");
-                        if (sl == "santiago de surco") list.Add("surco");
+                        if (!expired) {
+                            list.Add(sl);
+                            if (sl == "surco") list.Add("santiago de surco");
+                            if (sl == "santiago de surco") list.Add("surco");
+                        }
                     }
                 }
             }
@@ -128,9 +134,75 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
 
 static bool IsUserGlobal(HttpContext ctx) {
     var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    var rolNorm = (rol ?? "").Trim().ToLower();
-    return (rolNorm == "admin" || rolNorm == "administrador") && (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas"));
+    if (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas")) {
+        return true;
+    }
+    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+    if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+        var today = DateTime.UtcNow.AddHours(-5).Date;
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+            if (temp != null && temp.Any(s => s.Trim().ToLower() == "todas" || s.ToLower().Contains("todas"))) {
+                return true;
+            }
+        } catch {}
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+            foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                    var sVal = s.GetString()!.Trim().ToLower();
+                    if (sVal == "todas" || sVal.Contains("todas")) {
+                        bool expired = false;
+                        if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
+                            if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
+                                expired = true;
+                            }
+                        }
+                        if (!expired) return true;
+                    }
+                }
+            }
+        } catch {}
+    }
+    return false;
+}
+
+static bool CanUserEdit(HttpContext ctx, string module) {
+    var permisosJson = ctx.User.FindFirst("permisos")?.Value;
+    if (!string.IsNullOrEmpty(permisosJson) && permisosJson != "{}") {
+        try {
+            using var doc = System.Text.Json.JsonDocument.Parse(permisosJson);
+            if (doc.RootElement.TryGetProperty(module, out var modElem)) {
+                if (modElem.ValueKind == System.Text.Json.JsonValueKind.True) return true;
+                if (modElem.ValueKind == System.Text.Json.JsonValueKind.False) return false;
+                if (modElem.ValueKind == System.Text.Json.JsonValueKind.Object) {
+                    if (modElem.TryGetProperty("edit", out var editProp)) {
+                        return editProp.GetBoolean();
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    var rol = (ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "").Trim().ToLower();
+    if (rol == "admin" || rol == "administrador") return true;
+
+    if (rol == "biomedico") {
+        return module switch {
+            "inventario" => true,
+            "movimientos" => true,
+            "mantenimiento" => true,
+            "incidencias" => true,
+            "alertas" => true,
+            "reportes" => true,
+            "controles" => true,
+            _ => false
+        };
+    }
+    if (rol == "asistencial") {
+        return module == "incidencias";
+    }
+    return false;
 }
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
@@ -177,6 +249,7 @@ app.MapGet("/mantenimientos/{id}", [Authorize] async (Guid id, MantDb db, HttpCo
 });
 
 app.MapPost("/mantenimientos", [Authorize(Roles = "admin,biomedico")] async (CreateMantenimientoDto dto, MantDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "mantenimiento")) return Results.Forbid();
     if (!IsUserGlobal(ctx)) {
         var sedesPermitidas = GetUserAllowedSedes(ctx);
         var a = await db.Activos.FindAsync(dto.ActivoId);
@@ -236,6 +309,7 @@ app.MapPost("/mantenimientos", [Authorize(Roles = "admin,biomedico")] async (Cre
 });
 
 app.MapPut("/mantenimientos/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, System.Text.Json.Nodes.JsonObject dto, MantDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "mantenimiento")) return Results.Forbid();
     var m = await db.Mantenimientos.FindAsync(id);
     if (m == null) return Results.NotFound();
 
@@ -334,6 +408,7 @@ app.MapGet("/incidencias/{id}", [Authorize] async (Guid id, MantDb db, HttpConte
 });
 
 app.MapPost("/incidencias", [Authorize] async (CreateIncidenciaDto dto, MantDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "incidencias")) return Results.Forbid();
     if (!IsUserGlobal(ctx)) {
         var sedesPermitidas = GetUserAllowedSedes(ctx);
         var a = await db.Activos.FindAsync(dto.ActivoId);
@@ -364,6 +439,7 @@ app.MapPost("/incidencias", [Authorize] async (CreateIncidenciaDto dto, MantDb d
 });
 
 app.MapPut("/incidencias/{id}", [Authorize(Roles = "admin,biomedico,asistencial")] async (Guid id, UpdateIncidenciaDto dto, MantDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "incidencias")) return Results.Forbid();
     var i = await db.Incidencias.FindAsync(id);
     if (i == null) return Results.NotFound();
 

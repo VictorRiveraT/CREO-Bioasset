@@ -96,7 +96,11 @@ export function ControlesPage() {
     deleteOpcionCatalogo,
     saveMarca,
     deleteMarca,
+    canView,
+    canEdit,
   } = useBio();
+
+  const canEditControles = canEdit("controles");
 
   const [activeTab, setActiveTab] = useState("equipos");
   const [sedeFiltro, setSedeFiltro] = useState<string>("todas");
@@ -111,8 +115,8 @@ export function ControlesPage() {
     return Array.from(set);
   }, [db.locations]);
 
-  // Si no tiene permisos de admin ni de biomedico, bloquear acceso
-  if (!isAdmin && !isBiomedico) {
+  // Si no tiene permisos de ver controles, bloquear acceso
+  if (!canView("controles")) {
     return (
       <AppShell title="Controles" description="Módulo administrativo">
         <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -121,7 +125,7 @@ export function ControlesPage() {
           </div>
           <h2 className="text-xl font-semibold">Acceso restringido</h2>
           <p className="mt-2 text-sm text-muted-foreground max-w-md">
-            Este módulo está reservado exclusivamente para Administradores y Personal Biomédico para el control de catálogos y opciones del sistema.
+            No tienes permisos para visualizar el módulo de controles y catálogos.
           </p>
           <Button asChild className="mt-6" variant="outline">
             <Link to="/">Volver al Inicio</Link>
@@ -214,6 +218,7 @@ export function ControlesPage() {
               currentSede={user?.sede || "Todas"}
               isGlobalSedeUser={isGlobalSedeUser}
               authorizedSedes={authorizedSedes}
+              canEditControles={canEditControles}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -229,6 +234,7 @@ export function ControlesPage() {
               currentSede={user?.sede || "Todas"}
               isGlobalSedeUser={isGlobalSedeUser}
               authorizedSedes={authorizedSedes}
+              canEditControles={canEditControles}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -244,6 +250,7 @@ export function ControlesPage() {
               currentSede={user?.sede || "Todas"}
               isGlobalSedeUser={isGlobalSedeUser}
               authorizedSedes={authorizedSedes}
+              canEditControles={canEditControles}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -254,6 +261,7 @@ export function ControlesPage() {
           <TabsContent value="marcas" className="focus-visible:outline-none">
             <MarcasSection
               marcas={db.marcas || []}
+              canEditControles={canEditControles}
               onSaveMarca={saveMarca}
               onDeleteMarca={deleteMarca}
             />
@@ -271,6 +279,7 @@ export function ControlesPage() {
               currentSede={user?.sede || "Todas"}
               isGlobalSedeUser={isGlobalSedeUser}
               authorizedSedes={authorizedSedes}
+              canEditControles={canEditControles}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -289,6 +298,7 @@ export function ControlesPage() {
               currentSede={user?.sede || "Todas"}
               isGlobalSedeUser={isGlobalSedeUser}
               authorizedSedes={authorizedSedes}
+              canEditControles={canEditControles}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -304,6 +314,7 @@ export function ControlesPage() {
               currentSede={user?.sede || "Todas"}
               isGlobalSedeUser={isGlobalSedeUser}
               authorizedSedes={authorizedSedes}
+              canEditControles={canEditControles}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -315,6 +326,7 @@ export function ControlesPage() {
               categorias={categorias || []}
               sedesDisponibles={sedesDisponibles}
               currentSede={user?.sede || "Todas"}
+              canEditControles={canEditControles}
               onAdd={addOpcionCatalogo}
               onUpdate={updateOpcionCatalogo}
               onDelete={deleteOpcionCatalogo}
@@ -340,6 +352,7 @@ interface CatalogoSectionProps {
   currentSede: string;
   isGlobalSedeUser?: boolean;
   authorizedSedes?: string[];
+  canEditControles?: boolean;
   onAdd: (op: Partial<OpcionCatalogo>) => Promise<any>;
   onUpdate: (id: string, op: Partial<OpcionCatalogo>) => Promise<any>;
   onDelete: (id: string) => Promise<any>;
@@ -356,6 +369,7 @@ function CatalogoSection({
   currentSede,
   isGlobalSedeUser = true,
   authorizedSedes = [],
+  canEditControles = true,
   onAdd,
   onUpdate,
   onDelete,
@@ -377,6 +391,10 @@ function CatalogoSection({
   });
 
   const handleRenumber = async () => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos de edición en controles.");
+      return;
+    }
     setIsSubmitting(true);
     try {
       const sorted = [...opciones].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor));
@@ -395,6 +413,10 @@ function CatalogoSection({
   };
 
   const openCreateModal = () => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos para crear opciones de catálogo.");
+      return;
+    }
     setEditingItem(null);
     const maxOrden = opciones.reduce((max, op) => Math.max(max, op.orden ?? 0), 0);
     const defaultSede = isGlobalSedeUser
@@ -413,6 +435,10 @@ function CatalogoSection({
   };
 
   const openEditModal = (item: OpcionCatalogo) => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos para editar opciones de catálogo.");
+      return;
+    }
     setEditingItem(item);
     const meta = parseClaseActivoMeta(item.valor, item.descripcion);
     setFormData({
@@ -428,6 +454,10 @@ function CatalogoSection({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditControles) {
+      toast.error("No tienes permisos para guardar opciones de catálogo.");
+      return;
+    }
     if (!formData.valor.trim()) {
       toast.error("El valor o nombre es obligatorio.");
       return;
@@ -468,6 +498,10 @@ function CatalogoSection({
   };
 
   const handleToggleActivo = async (item: OpcionCatalogo) => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos para modificar el estado de opciones.");
+      return;
+    }
     try {
       await onUpdate(item.id, {
         ...item,
@@ -482,6 +516,10 @@ function CatalogoSection({
   };
 
   const handleDelete = async () => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos para eliminar opciones de catálogo.");
+      return;
+    }
     if (!deleteConfirmItem) return;
     setIsSubmitting(true);
     try {
@@ -534,7 +572,7 @@ function CatalogoSection({
               className="pl-8 h-9 text-xs"
             />
           </div>
-          {opciones.length > 0 && (
+          {opciones.length > 0 && canEditControles && (
             <Button
               variant="outline"
               size="sm"
@@ -547,10 +585,12 @@ function CatalogoSection({
               <span className="hidden sm:inline">Normalizar orden</span>
             </Button>
           )}
-          <Button onClick={openCreateModal} size="sm" className="h-9 gap-1 shrink-0">
-            <Plus className="size-4" />
-            <span>Nueva Opción</span>
-          </Button>
+          {canEditControles && (
+            <Button onClick={openCreateModal} size="sm" className="h-9 gap-1 shrink-0">
+              <Plus className="size-4" />
+              <span>Nueva Opción</span>
+            </Button>
+          )}
         </div>
       </CardHeader>
 
@@ -579,7 +619,7 @@ function CatalogoSection({
                 opcionesFiltradas.map((item) => {
                   const meta = parseClaseActivoMeta(item.valor, item.descripcion);
                   const isItemGlobal = !item.sede || item.sede === "Todas";
-                  const canManageItem = isGlobalSedeUser || (!isItemGlobal && authorizedSedes.includes(item.sede || ""));
+                  const canManageItem = canEditControles && (isGlobalSedeUser || (!isItemGlobal && authorizedSedes.includes(item.sede || "")));
 
                   return (
                     <TableRow key={item.id} className={!item.activo ? "opacity-60 bg-muted/20" : ""}>
@@ -626,28 +666,32 @@ function CatalogoSection({
                         />
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8"
-                            disabled={!canManageItem}
-                            onClick={() => openEditModal(item)}
-                            title={canManageItem ? "Editar" : "Opción global protegida (sólo administrador central)"}
-                          >
-                            <Pencil className="size-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                            disabled={!canManageItem}
-                            onClick={() => setDeleteConfirmItem(item)}
-                            title={canManageItem ? "Eliminar" : "Opción global protegida (sólo administrador central)"}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        </div>
+                        {canEditControles ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8"
+                              disabled={!canManageItem}
+                              onClick={() => openEditModal(item)}
+                              title={canManageItem ? "Editar" : "Opción global protegida (sólo administrador central)"}
+                            >
+                              <Pencil className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                              disabled={!canManageItem}
+                              onClick={() => setDeleteConfirmItem(item)}
+                              title={canManageItem ? "Eliminar" : "Opción global protegida (sólo administrador central)"}
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground italic">Lectura</span>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -832,11 +876,12 @@ function CatalogoSection({
 // ========================================================
 interface MarcasSectionProps {
   marcas: any[];
+  canEditControles?: boolean;
   onSaveMarca: (m: { id?: string; nombre: string; modelosJson: string }) => Promise<void>;
   onDeleteMarca: (id: string) => Promise<void>;
 }
 
-function MarcasSection({ marcas, onSaveMarca, onDeleteMarca }: MarcasSectionProps) {
+function MarcasSection({ marcas, canEditControles = true, onSaveMarca, onDeleteMarca }: MarcasSectionProps) {
   const [busqueda, setBusqueda] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editingMarca, setEditingMarca] = useState<any | null>(null);
@@ -848,6 +893,10 @@ function MarcasSection({ marcas, onSaveMarca, onDeleteMarca }: MarcasSectionProp
   const [modelosText, setModelosText] = useState("");
 
   const openCreateModal = () => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos para crear marcas.");
+      return;
+    }
     setEditingMarca(null);
     setNombre("");
     setModelosText("");
@@ -855,6 +904,10 @@ function MarcasSection({ marcas, onSaveMarca, onDeleteMarca }: MarcasSectionProp
   };
 
   const openEditModal = (m: any) => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos para editar marcas.");
+      return;
+    }
     setEditingMarca(m);
     setNombre(m.nombre);
     try {
@@ -868,6 +921,10 @@ function MarcasSection({ marcas, onSaveMarca, onDeleteMarca }: MarcasSectionProp
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditControles) {
+      toast.error("No tienes permisos para guardar marcas.");
+      return;
+    }
     if (!nombre.trim()) {
       toast.error("El nombre de la marca es obligatorio.");
       return;
@@ -899,6 +956,10 @@ function MarcasSection({ marcas, onSaveMarca, onDeleteMarca }: MarcasSectionProp
   };
 
   const handleDelete = async () => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos para eliminar marcas.");
+      return;
+    }
     if (!deleteConfirmMarca) return;
     setIsSubmitting(true);
     try {
@@ -954,10 +1015,12 @@ function MarcasSection({ marcas, onSaveMarca, onDeleteMarca }: MarcasSectionProp
               className="pl-8 h-9 text-xs"
             />
           </div>
-          <Button onClick={openCreateModal} size="sm" className="h-9 gap-1 shrink-0">
-            <Plus className="size-4" />
-            <span>Nueva Marca</span>
-          </Button>
+          {canEditControles && (
+            <Button onClick={openCreateModal} size="sm" className="h-9 gap-1 shrink-0">
+              <Plus className="size-4" />
+              <span>Nueva Marca</span>
+            </Button>
+          )}
         </div>
       </CardHeader>
 
@@ -1017,26 +1080,30 @@ function MarcasSection({ marcas, onSaveMarca, onDeleteMarca }: MarcasSectionProp
                         </div>
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8"
-                            onClick={() => openEditModal(m)}
-                            title="Editar Marca y Modelos"
-                          >
-                            <Pencil className="size-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                            onClick={() => setDeleteConfirmMarca(m)}
-                            title="Eliminar Marca"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        </div>
+                        {canEditControles ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8"
+                              onClick={() => openEditModal(m)}
+                              title="Editar Marca y Modelos"
+                            >
+                              <Pencil className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                              onClick={() => setDeleteConfirmMarca(m)}
+                              title="Eliminar Marca"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground italic">Lectura</span>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -1149,6 +1216,7 @@ interface FallasCatalogSectionProps {
   categorias: string[];
   sedesDisponibles: string[];
   currentSede: string;
+  canEditControles?: boolean;
   onAdd: (op: Partial<OpcionCatalogo>) => Promise<any>;
   onUpdate: (id: string, op: Partial<OpcionCatalogo>) => Promise<any>;
   onDelete: (id: string) => Promise<any>;
@@ -1178,6 +1246,7 @@ function FallasCatalogSection({
   categorias,
   sedesDisponibles,
   currentSede,
+  canEditControles = true,
   onAdd,
   onUpdate,
   onDelete,
@@ -1216,6 +1285,10 @@ function FallasCatalogSection({
   }, [formData.marca, marcas]);
 
   const handleRenumber = async () => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos de edición en controles.");
+      return;
+    }
     setIsSubmitting(true);
     try {
       const sorted = [...opciones].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor));
@@ -1234,6 +1307,10 @@ function FallasCatalogSection({
   };
 
   const openCreateModal = () => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos para crear fallas en el catálogo.");
+      return;
+    }
     setEditingItem(null);
     const maxOrden = opciones.reduce((max, op) => Math.max(max, op.orden ?? 0), 0);
     setFormData({
@@ -1250,6 +1327,10 @@ function FallasCatalogSection({
   };
 
   const openEditModal = (item: OpcionCatalogo) => {
+    if (!canEditControles) {
+      toast.error("No tienes permisos para editar fallas.");
+      return;
+    }
     setEditingItem(item);
     const meta = parseFallaMeta(item.descripcion);
     setFormData({
@@ -1267,6 +1348,10 @@ function FallasCatalogSection({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditControles) {
+      toast.error("No tienes permisos para guardar fallas.");
+      return;
+    }
     if (!formData.valor.trim()) {
       toast.error("El nombre o síntoma de la falla es obligatorio.");
       return;
@@ -1354,7 +1439,7 @@ function FallasCatalogSection({
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          {opciones.length > 0 && (
+          {opciones.length > 0 && canEditControles && (
             <Button
               variant="outline"
               size="sm"
@@ -1367,9 +1452,11 @@ function FallasCatalogSection({
               <span className="hidden sm:inline">Normalizar orden</span>
             </Button>
           )}
-          <Button size="sm" onClick={openCreateModal} className="gap-1 text-xs">
-            <Plus className="size-4" /> Nueva Falla Frecuente
-          </Button>
+          {canEditControles && (
+            <Button size="sm" onClick={openCreateModal} className="gap-1 text-xs">
+              <Plus className="size-4" /> Nueva Falla Frecuente
+            </Button>
+          )}
         </div>
       </CardHeader>
 
@@ -1469,31 +1556,36 @@ function FallasCatalogSection({
                     <TableCell className="text-center">
                       <Switch
                         checked={item.activo}
-                        onCheckedChange={() => onUpdate(item.id, { ...item, activo: !item.activo })}
+                        disabled={!canEditControles}
+                        onCheckedChange={() => canEditControles && onUpdate(item.id, { ...item, activo: !item.activo })}
                         className="scale-75"
                       />
                     </TableCell>
                     <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="size-7 p-0"
-                          onClick={() => openEditModal(item)}
-                          title="Editar falla"
-                        >
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="size-7 p-0 text-destructive hover:bg-destructive/10"
-                          onClick={() => setDeleteConfirmItem(item)}
-                          title="Eliminar falla"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
+                      {canEditControles ? (
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="size-7 p-0"
+                            onClick={() => openEditModal(item)}
+                            title="Editar falla"
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="size-7 p-0 text-destructive hover:bg-destructive/10"
+                            onClick={() => setDeleteConfirmItem(item)}
+                            title="Eliminar falla"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground italic">Lectura</span>
+                      )}
                     </TableCell>
                   </TableRow>
                 );

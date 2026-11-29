@@ -21,6 +21,7 @@ import {
   Receipt,
   Laptop,
   HeartPulse,
+  ShieldAlert,
 } from "lucide-react";
 import { AppShell } from "@/components/bioasset/AppShell";
 import { EquipmentDetailSkeleton } from "@/components/bioasset/LoadingScreen";
@@ -78,7 +79,26 @@ function DetalleEquipo() {
   const { id: rawId } = Route.useParams();
   const id = decryptUrlParam(rawId);
 
-  const { db, locationName, userName, addIncident, addMovement, updateAlerta, user, canEdit, resolveEquipmentClase } = useBio();
+  const { db, locationName, userName, addIncident, addMovement, updateAlerta, user, canView, canEdit, resolveEquipmentClase } = useBio();
+
+  if (!canView("inventario")) {
+    return (
+      <AppShell title="Detalle de Equipo" description="Información patrimonial y clínica">
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
+            <ShieldAlert className="size-10" />
+          </div>
+          <h2 className="text-xl font-semibold">Acceso restringido</h2>
+          <p className="mt-2 text-sm text-muted-foreground max-w-md">
+            No tienes permisos para visualizar los detalles de equipos de inventario.
+          </p>
+          <Button asChild className="mt-6" variant="outline">
+            <Link to="/">Volver al Inicio</Link>
+          </Button>
+        </div>
+      </AppShell>
+    );
+  }
 
   const [equipo, setEquipo] = useState<Equipment | null>(null);
   const [loading, setLoading] = useState(true);

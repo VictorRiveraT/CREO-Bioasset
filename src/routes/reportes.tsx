@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import {
   Download,
@@ -10,6 +10,7 @@ import {
   Building2,
   X,
   FileText,
+  ShieldAlert,
 } from "lucide-react";
 import { AppShell } from "@/components/bioasset/AppShell";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -178,7 +179,28 @@ function printReport(title: string, headers: string[], rows: any[][], filterSumm
 }
 
 function ReportesPage() {
-  const { db, locationName, userName, userAuditLabel, equipmentById } = useBio();
+  const { db, locationName, userName, userAuditLabel, equipmentById, canView, canEdit } = useBio();
+
+  if (!canView("reportes")) {
+    return (
+      <AppShell title="Reportes y Exportaciones" description="Analítica e informes clínicos">
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
+            <ShieldAlert className="size-10" />
+          </div>
+          <h2 className="text-xl font-semibold">Acceso restringido</h2>
+          <p className="mt-2 text-sm text-muted-foreground max-w-md">
+            No tienes permisos para visualizar el módulo de reportes y exportaciones.
+          </p>
+          <Button asChild className="mt-6" variant="outline">
+            <Link to="/">Volver al Inicio</Link>
+          </Button>
+        </div>
+      </AppShell>
+    );
+  }
+
+  const canEditReportes = canEdit("reportes");
 
   // Filter States
   const [sedeFilter, setSedeFilter] = useState("todas");
@@ -256,6 +278,10 @@ function ReportesPage() {
 
   // Inventory Exports
   const exportInventoryCSV = () => {
+    if (!canEditReportes) {
+      toast.error("No tienes permisos para exportar o imprimir reportes.");
+      return;
+    }
     if (isInvalidDateRange) {
       toast.error("Rango de fechas no válido: La fecha 'Desde' no puede ser posterior a 'Hasta'.");
       return;
@@ -276,6 +302,10 @@ function ReportesPage() {
   };
 
   const printInventoryPDF = () => {
+    if (!canEditReportes) {
+      toast.error("No tienes permisos para exportar o imprimir reportes.");
+      return;
+    }
     if (isInvalidDateRange) {
       toast.error("Rango de fechas no válido: La fecha 'Desde' no puede ser posterior a 'Hasta'.");
       return;
@@ -307,6 +337,10 @@ function ReportesPage() {
 
   // Maintenance Exports
   const exportMaintenanceCSV = () => {
+    if (!canEditReportes) {
+      toast.error("No tienes permisos para exportar o imprimir reportes.");
+      return;
+    }
     if (isInvalidDateRange) {
       toast.error("Rango de fechas no válido: La fecha 'Desde' no puede ser posterior a 'Hasta'.");
       return;
@@ -327,6 +361,10 @@ function ReportesPage() {
   };
 
   const printMaintenancePDF = () => {
+    if (!canEditReportes) {
+      toast.error("No tienes permisos para exportar o imprimir reportes.");
+      return;
+    }
     if (isInvalidDateRange) {
       toast.error("Rango de fechas no válido: La fecha 'Desde' no puede ser posterior a 'Hasta'.");
       return;
@@ -357,6 +395,10 @@ function ReportesPage() {
 
   // Incident Exports
   const exportIncidentsCSV = () => {
+    if (!canEditReportes) {
+      toast.error("No tienes permisos para exportar o imprimir reportes.");
+      return;
+    }
     if (isInvalidDateRange) {
       toast.error("Rango de fechas no válido: La fecha 'Desde' no puede ser posterior a 'Hasta'.");
       return;
@@ -375,6 +417,10 @@ function ReportesPage() {
   };
 
   const printIncidentsPDF = () => {
+    if (!canEditReportes) {
+      toast.error("No tienes permisos para exportar o imprimir reportes.");
+      return;
+    }
     if (isInvalidDateRange) {
       toast.error("Rango de fechas no válido: La fecha 'Desde' no puede ser posterior a 'Hasta'.");
       return;
@@ -497,7 +543,12 @@ function ReportesPage() {
           </CardHeader>
           <CardContent className="space-y-2">
             <div className="grid grid-cols-2 gap-2">
-              <Button className="w-full gap-1.5 text-xs h-9" onClick={exportInventoryCSV}>
+              <Button
+                className="w-full gap-1.5 text-xs h-9"
+                onClick={exportInventoryCSV}
+                disabled={!canEditReportes}
+                title={!canEditReportes ? "Requiere permisos de edición en reportes" : undefined}
+              >
                 <Download className="size-3.5" />
                 CSV (Excel)
               </Button>
@@ -505,6 +556,8 @@ function ReportesPage() {
                 variant="outline"
                 className="w-full gap-1.5 text-xs h-9"
                 onClick={printInventoryPDF}
+                disabled={!canEditReportes}
+                title={!canEditReportes ? "Requiere permisos de edición en reportes" : undefined}
               >
                 <Printer className="size-3.5" />
                 PDF / Imprimir
@@ -536,6 +589,8 @@ function ReportesPage() {
                 variant="secondary"
                 className="w-full gap-1.5 text-xs h-9"
                 onClick={exportMaintenanceCSV}
+                disabled={!canEditReportes}
+                title={!canEditReportes ? "Requiere permisos de edición en reportes" : undefined}
               >
                 <Download className="size-3.5" />
                 CSV (Excel)
@@ -544,6 +599,8 @@ function ReportesPage() {
                 variant="outline"
                 className="w-full gap-1.5 text-xs h-9"
                 onClick={printMaintenancePDF}
+                disabled={!canEditReportes}
+                title={!canEditReportes ? "Requiere permisos de edición en reportes" : undefined}
               >
                 <Printer className="size-3.5" />
                 PDF / Imprimir
@@ -575,6 +632,8 @@ function ReportesPage() {
                 variant="destructive"
                 className="w-full gap-1.5 text-xs h-9"
                 onClick={exportIncidentsCSV}
+                disabled={!canEditReportes}
+                title={!canEditReportes ? "Requiere permisos de edición en reportes" : undefined}
               >
                 <Download className="size-3.5" />
                 CSV (Excel)
@@ -583,6 +642,8 @@ function ReportesPage() {
                 variant="outline"
                 className="w-full gap-1.5 text-xs h-9"
                 onClick={printIncidentsPDF}
+                disabled={!canEditReportes}
+                title={!canEditReportes ? "Requiere permisos de edición en reportes" : undefined}
               >
                 <Printer className="size-3.5" />
                 PDF / Imprimir

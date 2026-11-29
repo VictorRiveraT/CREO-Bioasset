@@ -18,6 +18,7 @@ import {
   ChevronsRight,
   Filter,
   Activity,
+  ShieldAlert,
 } from "lucide-react";
 import { AppShell } from "@/components/bioasset/AppShell";
 import { MaintenanceDialog } from "@/components/bioasset/dialogs";
@@ -96,7 +97,26 @@ function getDaysUntilNext(dateStr?: string | null): number | null {
 const PAGE_SIZE = 10;
 
 function MantenimientoPage() {
-  const { db, userName, userObject, canEdit, tiposMantenimiento, resultadosMantenimiento } = useBio();
+  const { db, userName, userObject, canView, canEdit, tiposMantenimiento, resultadosMantenimiento } = useBio();
+
+  if (!canView("mantenimiento")) {
+    return (
+      <AppShell title="Mantenimiento" description="Gestión técnica y preventiva">
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
+            <ShieldAlert className="size-10" />
+          </div>
+          <h2 className="text-xl font-semibold">Acceso restringido</h2>
+          <p className="mt-2 text-sm text-muted-foreground max-w-md">
+            No tienes permisos para visualizar el módulo de mantenimientos.
+          </p>
+          <Button asChild className="mt-6" variant="outline">
+            <Link to="/">Volver al Inicio</Link>
+          </Button>
+        </div>
+      </AppShell>
+    );
+  }
 
   // Estados de filtros
   const [q, setQ] = useState("");

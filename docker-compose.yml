@@ -25,6 +25,7 @@ services:
       - ConnectionStrings__Default=Server=sqlserver;Database=bioasset;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;
       - Jwt__Secret=${JWT_SECRET:-supersecretkey12345678901234567890}
       - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+      - SENDGRID_FROM_EMAIL=${SENDGRID_FROM_EMAIL:-lauvic1831@gmail.com}
       - RESEND_API_KEY=${RESEND_API_KEY}
       - FRONTEND_URL=https://creo-bioasset-one.vercel.app
     depends_on:
@@ -70,6 +71,7 @@ services:
       - ConnectionStrings__Default=Server=sqlserver;Database=bioasset;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;
       - Jwt__Secret=${JWT_SECRET:-supersecretkey12345678901234567890}
       - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+      - SENDGRID_FROM_EMAIL=${SENDGRID_FROM_EMAIL:-lauvic1831@gmail.com}
       - RESEND_API_KEY=${RESEND_API_KEY}
       - FRONTEND_URL=https://creo-bioasset-one.vercel.app
     depends_on:

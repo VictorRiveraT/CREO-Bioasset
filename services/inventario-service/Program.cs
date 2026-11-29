@@ -41,9 +41,11 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
     var sede = ctx.User.FindFirst("sede")?.Value;
     if (!string.IsNullOrEmpty(sede)) {
         var sl = sede.Trim().ToLower();
-        list.Add(sl);
-        if (sl == "surco") list.Add("santiago de surco");
-        if (sl == "santiago de surco") list.Add("surco");
+        if (sl != "todas" && !sl.Contains("todas")) {
+            list.Add(sl);
+            if (sl == "surco") list.Add("santiago de surco");
+            if (sl == "santiago de surco") list.Add("surco");
+        }
     }
     var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
     if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
@@ -53,9 +55,11 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
             if (temp != null) {
                 foreach (var s in temp) {
                     var sl = s.Trim().ToLower();
-                    list.Add(sl);
-                    if (sl == "surco") list.Add("santiago de surco");
-                    if (sl == "santiago de surco") list.Add("surco");
+                    if (sl != "todas" && !sl.Contains("todas")) {
+                        list.Add(sl);
+                        if (sl == "surco") list.Add("santiago de surco");
+                        if (sl == "santiago de surco") list.Add("surco");
+                    }
                 }
             }
         } catch {}
@@ -63,17 +67,19 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
             var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
             foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
                 if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                    bool expired = false;
-                    if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
-                        if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
-                            expired = true;
+                    var sl = s.GetString()!.Trim().ToLower();
+                    if (sl != "todas" && !sl.Contains("todas")) {
+                        bool expired = false;
+                        if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
+                            if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
+                                expired = true;
+                            }
                         }
-                    }
-                    if (!expired) {
-                        var sl = s.GetString()!.Trim().ToLower();
-                        list.Add(sl);
-                        if (sl == "surco") list.Add("santiago de surco");
-                        if (sl == "santiago de surco") list.Add("surco");
+                        if (!expired) {
+                            list.Add(sl);
+                            if (sl == "surco") list.Add("santiago de surco");
+                            if (sl == "santiago de surco") list.Add("surco");
+                        }
                     }
                 }
             }
@@ -84,9 +90,75 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
 
 static bool IsUserGlobal(HttpContext ctx) {
     var sede = ctx.User.FindFirst("sede")?.Value;
-    var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-    var rolNorm = (rol ?? "").Trim().ToLower();
-    return (rolNorm == "admin" || rolNorm == "administrador") && (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas"));
+    if (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas")) {
+        return true;
+    }
+    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+    if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+        var today = DateTime.UtcNow.AddHours(-5).Date;
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+            if (temp != null && temp.Any(s => s.Trim().ToLower() == "todas" || s.ToLower().Contains("todas"))) {
+                return true;
+            }
+        } catch {}
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+            foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                    var sVal = s.GetString()!.Trim().ToLower();
+                    if (sVal == "todas" || sVal.Contains("todas")) {
+                        bool expired = false;
+                        if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
+                            if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
+                                expired = true;
+                            }
+                        }
+                        if (!expired) return true;
+                    }
+                }
+            }
+        } catch {}
+    }
+    return false;
+}
+
+static bool CanUserEdit(HttpContext ctx, string module) {
+    var permisosJson = ctx.User.FindFirst("permisos")?.Value;
+    if (!string.IsNullOrEmpty(permisosJson) && permisosJson != "{}") {
+        try {
+            using var doc = System.Text.Json.JsonDocument.Parse(permisosJson);
+            if (doc.RootElement.TryGetProperty(module, out var modElem)) {
+                if (modElem.ValueKind == System.Text.Json.JsonValueKind.True) return true;
+                if (modElem.ValueKind == System.Text.Json.JsonValueKind.False) return false;
+                if (modElem.ValueKind == System.Text.Json.JsonValueKind.Object) {
+                    if (modElem.TryGetProperty("edit", out var editProp)) {
+                        return editProp.GetBoolean();
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    var rol = (ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "").Trim().ToLower();
+    if (rol == "admin" || rol == "administrador") return true;
+
+    if (rol == "biomedico") {
+        return module switch {
+            "inventario" => true,
+            "movimientos" => true,
+            "mantenimiento" => true,
+            "incidencias" => true,
+            "alertas" => true,
+            "reportes" => true,
+            "controles" => true,
+            _ => false
+        };
+    }
+    if (rol == "asistencial") {
+        return module == "incidencias";
+    }
+    return false;
 }
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
@@ -101,6 +173,8 @@ app.MapGet("/ubicaciones", [Authorize] async (InvDb db, HttpContext ctx) => {
 });
 
 app.MapPost("/ubicaciones", [Authorize] async (Ubicacion dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "ubicaciones")) return Results.Forbid();
+
     var sede = ctx.User.FindFirst("sede")?.Value;
     var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
     var rolNorm = (rol ?? "").Trim().ToLower();
@@ -127,39 +201,8 @@ app.MapPost("/ubicaciones", [Authorize] async (Ubicacion dto, InvDb db, HttpCont
         if (!isAdminRole && !isBiomedicoRole) {
             return Results.Forbid();
         }
-        if (!isGlobalAdmin) {
-            var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-            var sedesPermitidas = new List<string>();
-            if (!string.IsNullOrEmpty(sede)) {
-                var sl = sede.Trim().ToLower();
-                sedesPermitidas.Add(sl);
-                if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-            }
-            if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-                try {
-                    var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
-                    if (temp != null) {
-                        foreach (var s in temp) {
-                            var sl = s.Trim().ToLower();
-                            sedesPermitidas.Add(sl);
-                            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                        }
-                    }
-                } catch {}
-                try {
-                    var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
-                    foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
-                        if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                            var sl = s.GetString()!.Trim().ToLower();
-                            sedesPermitidas.Add(sl);
-                            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                        }
-                    }
-                } catch {}
-            }
+        if (!IsUserGlobal(ctx)) {
+            var sedesPermitidas = GetUserAllowedSedes(ctx);
             if (!sedesPermitidas.Contains(cleanSede.ToLower())) {
                 return Results.Forbid();
             }
@@ -181,6 +224,8 @@ app.MapPost("/ubicaciones", [Authorize] async (Ubicacion dto, InvDb db, HttpCont
 });
 
 app.MapPut("/ubicaciones/{id}", [Authorize] async (Guid id, Ubicacion dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "ubicaciones")) return Results.Forbid();
+
     var sede = ctx.User.FindFirst("sede")?.Value;
     var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
     var rolNorm = (rol ?? "").Trim().ToLower();
@@ -191,41 +236,10 @@ app.MapPut("/ubicaciones/{id}", [Authorize] async (Guid id, Ubicacion dto, InvDb
     var u = await db.Ubicaciones.FindAsync(id);
     if (u == null) return Results.NotFound(new { error = "Ubicación no encontrada." });
 
-    if (!isGlobalAdmin) {
-        if (!isAdminRole && !isBiomedicoRole) return Results.Forbid();
+    if (!isAdminRole && !isBiomedicoRole) return Results.Forbid();
 
-        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-        var sedesPermitidas = new List<string>();
-        if (!string.IsNullOrEmpty(sede)) {
-            var sl = sede.Trim().ToLower();
-            sedesPermitidas.Add(sl);
-            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-        }
-        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
-                if (temp != null) {
-                    foreach (var s in temp) {
-                        var sl = s.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
-                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
-                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                        var sl = s.GetString()!.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-        }
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         if (!sedesPermitidas.Contains(u.Sede.Trim().ToLower()) || 
             (!string.IsNullOrEmpty(dto.Sede) && !sedesPermitidas.Contains(dto.Sede.Trim().ToLower()))) {
             return Results.Forbid();
@@ -252,6 +266,8 @@ app.MapPut("/ubicaciones/{id}", [Authorize] async (Guid id, Ubicacion dto, InvDb
 });
 
 app.MapDelete("/ubicaciones/{id}", [Authorize] async (Guid id, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "ubicaciones")) return Results.Forbid();
+
     var sede = ctx.User.FindFirst("sede")?.Value;
     var rol = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
     var rolNorm = (rol ?? "").Trim().ToLower();
@@ -261,41 +277,10 @@ app.MapDelete("/ubicaciones/{id}", [Authorize] async (Guid id, InvDb db, HttpCon
     var u = await db.Ubicaciones.FindAsync(id);
     if (u == null) return Results.NotFound();
 
-    if (!isGlobalAdmin) {
-        if (!isAdminRole) return Results.Forbid();
+    if (!isAdminRole) return Results.Forbid();
 
-        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-        var sedesPermitidas = new List<string>();
-        if (!string.IsNullOrEmpty(sede)) {
-            var sl = sede.Trim().ToLower();
-            sedesPermitidas.Add(sl);
-            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-        }
-        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
-                if (temp != null) {
-                    foreach (var s in temp) {
-                        var sl = s.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
-                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
-                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                        var sl = s.GetString()!.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-        }
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         if (!sedesPermitidas.Contains(u.Sede.Trim().ToLower())) {
             return Results.Forbid();
         }
@@ -311,13 +296,20 @@ app.MapDelete("/ubicaciones/{id}", [Authorize] async (Guid id, InvDb db, HttpCon
 });
 
 app.MapGet("/marcas", [Authorize] async (InvDb db) => Results.Ok(new { marcas = await db.Marcas.ToListAsync() }));
-app.MapPost("/marcas", [Authorize(Roles = "admin,biomedico")] async (Marca dto, InvDb db) => { db.Marcas.Add(dto); await db.SaveChangesAsync(); return Results.Created("", dto); });
-app.MapPut("/marcas/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, Marca dto, InvDb db) => {
+app.MapPost("/marcas", [Authorize(Roles = "admin,biomedico")] async (Marca dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "controles")) return Results.Forbid();
+    db.Marcas.Add(dto);
+    await db.SaveChangesAsync();
+    return Results.Created("", dto);
+});
+app.MapPut("/marcas/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, Marca dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "controles")) return Results.Forbid();
     var m = await db.Marcas.FindAsync(id);
     if(m!=null) { m.Nombre = dto.Nombre; m.ModelosJson = dto.ModelosJson; await db.SaveChangesAsync(); }
     return Results.Ok();
 });
-app.MapDelete("/marcas/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, InvDb db) => {
+app.MapDelete("/marcas/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "controles")) return Results.Forbid();
     var m = await db.Marcas.FindAsync(id);
     if(m!=null) {
         var hasActivos = await db.Activos.AnyAsync(a => a.Marca == m.Nombre);
@@ -384,6 +376,8 @@ app.MapGet("/opciones", [Authorize] async (InvDb db, HttpContext ctx, string? ti
 });
 
 app.MapPost("/opciones", [Authorize(Roles = "admin,biomedico")] async (OpcionCatalogo dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "controles")) return Results.Forbid();
+
     if (string.IsNullOrWhiteSpace(dto.Tipo) || string.IsNullOrWhiteSpace(dto.Valor)) {
         return Results.BadRequest(new { error = "El tipo y el valor son obligatorios." });
     }
@@ -391,41 +385,8 @@ app.MapPost("/opciones", [Authorize(Roles = "admin,biomedico")] async (OpcionCat
     dto.Valor = dto.Valor.Trim();
 
     var userSede = ctx.User.FindFirst("sede")?.Value;
-    var isGlobal = string.IsNullOrEmpty(userSede) || userSede.Trim().ToLower() == "todas" || userSede.ToLower().Contains("todas");
-    var sedesPermitidas = new List<string>();
-    if (!string.IsNullOrEmpty(userSede)) {
-        var sl = userSede.Trim().ToLower();
-        sedesPermitidas.Add(sl);
-        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-    }
-    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-    if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-        try {
-            var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
-            if (temp != null) {
-                foreach (var s in temp) {
-                    var sl = s.Trim().ToLower();
-                    sedesPermitidas.Add(sl);
-                    if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                    if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                }
-            }
-        } catch {}
-        try {
-            var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
-            foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
-                if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                    var sl = s.GetString()!.Trim().ToLower();
-                    sedesPermitidas.Add(sl);
-                    if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                    if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                }
-            }
-        } catch {}
-    }
-
-    if (!isGlobal) {
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         if (string.IsNullOrEmpty(dto.Sede) || dto.Sede == "Todas") {
             dto.Sede = userSede;
         } else if (!sedesPermitidas.Contains(dto.Sede.Trim().ToLower())) {
@@ -450,45 +411,13 @@ app.MapPost("/opciones", [Authorize(Roles = "admin,biomedico")] async (OpcionCat
 });
 
 app.MapPut("/opciones/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, OpcionCatalogo dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "controles")) return Results.Forbid();
+
     var op = await db.OpcionesCatalogo.FindAsync(id);
     if (op == null) return Results.NotFound(new { error = "Opción no encontrada." });
 
-    var userSede = ctx.User.FindFirst("sede")?.Value;
-    var isGlobal = string.IsNullOrEmpty(userSede) || userSede.Trim().ToLower() == "todas" || userSede.ToLower().Contains("todas");
-    if (!isGlobal) {
-        var sedesPermitidas = new List<string>();
-        if (!string.IsNullOrEmpty(userSede)) {
-            var sl = userSede.Trim().ToLower();
-            sedesPermitidas.Add(sl);
-            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-        }
-        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
-                if (temp != null) {
-                    foreach (var s in temp) {
-                        var sl = s.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
-                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
-                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                        var sl = s.GetString()!.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-        }
-
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         // Si la opción actual es global ("Todas"), los administradores de sede única no pueden alterarla
         if (string.IsNullOrEmpty(op.Sede) || op.Sede == "Todas" || !sedesPermitidas.Contains(op.Sede.Trim().ToLower())) {
             return Results.Forbid();
@@ -509,45 +438,13 @@ app.MapPut("/opciones/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid 
 });
 
 app.MapDelete("/opciones/{id}", [Authorize(Roles = "admin,biomedico")] async (Guid id, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "controles")) return Results.Forbid();
+
     var op = await db.OpcionesCatalogo.FindAsync(id);
     if (op == null) return Results.NotFound(new { error = "Opción no encontrada." });
 
-    var userSede = ctx.User.FindFirst("sede")?.Value;
-    var isGlobal = string.IsNullOrEmpty(userSede) || userSede.Trim().ToLower() == "todas" || userSede.ToLower().Contains("todas");
-    if (!isGlobal) {
-        var sedesPermitidas = new List<string>();
-        if (!string.IsNullOrEmpty(userSede)) {
-            var sl = userSede.Trim().ToLower();
-            sedesPermitidas.Add(sl);
-            if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-            if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-        }
-        var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
-        if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
-                if (temp != null) {
-                    foreach (var s in temp) {
-                        var sl = s.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-            try {
-                var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
-                foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
-                    if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                        var sl = s.GetString()!.Trim().ToLower();
-                        sedesPermitidas.Add(sl);
-                        if (sl == "surco") sedesPermitidas.Add("santiago de surco");
-                        if (sl == "santiago de surco") sedesPermitidas.Add("surco");
-                    }
-                }
-            } catch {}
-        }
-
+    if (!IsUserGlobal(ctx)) {
+        var sedesPermitidas = GetUserAllowedSedes(ctx);
         if (string.IsNullOrEmpty(op.Sede) || op.Sede == "Todas" || !sedesPermitidas.Contains(op.Sede.Trim().ToLower())) {
             return Results.Forbid();
         }
@@ -640,6 +537,8 @@ app.MapGet("/activos/public/{id}", async (string id, InvDb db) => {
 });
 
 app.MapPut("/activos/{id}", [Authorize(Roles = "admin,inventario,biomedico")] async (Guid id, Activo dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "inventario")) return Results.Forbid();
+
     var a = await db.Activos.FindAsync(id);
     if (a == null) return Results.NotFound(new { error = "Activo no encontrado." });
     if (!IsUserGlobal(ctx)) {
@@ -676,6 +575,8 @@ app.MapPut("/activos/{id}", [Authorize(Roles = "admin,inventario,biomedico")] as
 });
 
 app.MapPost("/activos", [Authorize(Roles = "admin,inventario,biomedico")] async (Activo dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "inventario")) return Results.Forbid();
+
     if (!IsUserGlobal(ctx)) {
         var allowedSedes = GetUserAllowedSedes(ctx);
         var u = await db.Ubicaciones.FindAsync(dto.UbicacionId);
@@ -719,6 +620,8 @@ app.MapPost("/activos", [Authorize(Roles = "admin,inventario,biomedico")] async 
 });
 
 app.MapPost("/activos/bulk", [Authorize(Roles = "admin,inventario,biomedico")] async (BulkActivosDto dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "inventario")) return Results.Forbid();
+
     if (dto?.items == null || dto.items.Count == 0) {
         return Results.BadRequest(new { error = "No se recibieron equipos para registrar." });
     }
@@ -912,6 +815,8 @@ app.MapMethods("/activos/{id}", new[]{"PATCH"}, [Authorize(Roles = "admin,invent
         }
         return Results.Forbid();
     }
+
+    if (!CanUserEdit(ctx, "inventario")) return Results.Forbid();
     
     if (patch.TryGetPropertyValue("codigo", out var codigo) && codigo != null) {
         var cleanCod = codigo.ToString().Trim();
@@ -969,6 +874,8 @@ app.MapGet("/movimientos", [Authorize] async (InvDb db, HttpContext ctx, int pag
 });
 
 app.MapPost("/movimientos", [Authorize(Roles = "admin,inventario,biomedico")] async (Movimiento dto, InvDb db, HttpContext ctx) => {
+    if (!CanUserEdit(ctx, "movimientos")) return Results.Forbid();
+
     var activo = await db.Activos.FindAsync(dto.EquipoId);
     if (activo == null) return Results.NotFound(new { error = "Equipo no encontrado." });
 

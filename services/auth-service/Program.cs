@@ -103,9 +103,11 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
     var sede = ctx.User.FindFirst("sede")?.Value;
     if (!string.IsNullOrEmpty(sede)) {
         var sl = sede.Trim().ToLower();
-        list.Add(sl);
-        if (sl == "surco") list.Add("santiago de surco");
-        if (sl == "santiago de surco") list.Add("surco");
+        if (sl != "todas" && !sl.Contains("todas")) {
+            list.Add(sl);
+            if (sl == "surco") list.Add("santiago de surco");
+            if (sl == "santiago de surco") list.Add("surco");
+        }
     }
     var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
     if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
@@ -115,9 +117,11 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
             if (temp != null) {
                 foreach (var s in temp) {
                     var sl = s.Trim().ToLower();
-                    list.Add(sl);
-                    if (sl == "surco") list.Add("santiago de surco");
-                    if (sl == "santiago de surco") list.Add("surco");
+                    if (sl != "todas" && !sl.Contains("todas")) {
+                        list.Add(sl);
+                        if (sl == "surco") list.Add("santiago de surco");
+                        if (sl == "santiago de surco") list.Add("surco");
+                    }
                 }
             }
         } catch {}
@@ -125,17 +129,19 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
             var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
             foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
                 if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
-                    bool expired = false;
-                    if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
-                        if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
-                            expired = true;
+                    var sl = s.GetString()!.Trim().ToLower();
+                    if (sl != "todas" && !sl.Contains("todas")) {
+                        bool expired = false;
+                        if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
+                            if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
+                                expired = true;
+                            }
                         }
-                    }
-                    if (!expired) {
-                        var sl = s.GetString()!.Trim().ToLower();
-                        list.Add(sl);
-                        if (sl == "surco") list.Add("santiago de surco");
-                        if (sl == "santiago de surco") list.Add("surco");
+                        if (!expired) {
+                            list.Add(sl);
+                            if (sl == "surco") list.Add("santiago de surco");
+                            if (sl == "santiago de surco") list.Add("surco");
+                        }
                     }
                 }
             }
@@ -146,9 +152,43 @@ static List<string> GetUserAllowedSedes(HttpContext ctx) {
 
 static bool IsUserGlobal(HttpContext ctx) {
     var sede = ctx.User.FindFirst("sede")?.Value;
+    if (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas")) {
+        return true;
+    }
+    var sedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+    if (!string.IsNullOrEmpty(sedeTemporal) && sedeTemporal != "[]" && sedeTemporal != "Ninguna") {
+        var today = DateTime.UtcNow.AddHours(-5).Date;
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<string>>(sedeTemporal);
+            if (temp != null && temp.Any(s => s.Trim().ToLower() == "todas" || s.ToLower().Contains("todas"))) {
+                return true;
+            }
+        } catch {}
+        try {
+            var temp = System.Text.Json.JsonSerializer.Deserialize<List<System.Text.Json.JsonElement>>(sedeTemporal);
+            foreach(var t in temp ?? new List<System.Text.Json.JsonElement>()) {
+                if (t.TryGetProperty("sede", out var s) && s.GetString() != null) {
+                    var sVal = s.GetString()!.Trim().ToLower();
+                    if (sVal == "todas" || sVal.Contains("todas")) {
+                        bool expired = false;
+                        if (t.TryGetProperty("hasta", out var h) && h.GetString() != null) {
+                            if (DateTime.TryParse(h.GetString(), out var dH) && dH.Date < today) {
+                                expired = true;
+                            }
+                        }
+                        if (!expired) return true;
+                    }
+                }
+            }
+        } catch {}
+    }
+    return false;
+}
+
+static bool IsSuperAdmin(HttpContext ctx) {
     var rol = (ctx.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "").Trim().ToLower();
     bool isAdmin = rol == "admin" || rol == "administrador";
-    return isAdmin && (string.IsNullOrEmpty(sede) || sede.Trim().ToLower() == "todas" || sede.ToLower().Contains("todas"));
+    return isAdmin && IsUserGlobal(ctx);
 }
 
 
@@ -294,7 +334,10 @@ app.MapPost("/login", async (LoginDto req, AuthDb db) => {
             new Claim("sede", user.Sede ?? "Todas"),
 
 
-            new Claim("sedeTemporal", user.SedeTemporal ?? "[]")
+            new Claim("sedeTemporal", user.SedeTemporal ?? "[]"),
+
+
+            new Claim("permisos", user.Permisos ?? "{}")
 
 
         }),
@@ -312,7 +355,7 @@ app.MapPost("/login", async (LoginDto req, AuthDb db) => {
     var token = tokenHandler.CreateToken(tokenDescriptor);
 
 
-    return Results.Ok(new { token = tokenHandler.WriteToken(token), user = new { id = user.Id, nombre = user.Nombre, email = user.Email, rol = user.Rol, activo = user.Activo, permisos = user.Permisos, sede = user.Sede, accesoHasta = user.AccesoHasta, sedeTemporal = user.SedeTemporal, sedeTemporalHasta = user.SedeTemporalHasta }});
+    return Results.Ok(new { token = tokenHandler.WriteToken(token), user = new { id = user.Id, nombre = user.Nombre, email = user.Email, rol = user.Rol, activo = user.Activo, permisos = user.Permisos, sede = user.Sede ?? "Todas", accesoHasta = user.AccesoHasta, sedeTemporal = user.SedeTemporal, sedeTemporalHasta = user.SedeTemporalHasta }});
 
 
 });
@@ -485,8 +528,14 @@ app.MapGet("/me", [Authorize] (HttpContext ctx, AuthDb db) => {
     if(user.AccesoHasta.HasValue && user.AccesoHasta.Value.Date < DateTime.UtcNow.Date) return Results.Unauthorized();
 
     var tokenRole = ctx.User.FindFirst(ClaimTypes.Role)?.Value;
+    var tokenPermisos = ctx.User.FindFirst("permisos")?.Value;
+    var tokenSede = ctx.User.FindFirst("sede")?.Value;
+    var tokenSedeTemporal = ctx.User.FindFirst("sedeTemporal")?.Value;
+    bool permisosChanged = !string.Equals(tokenPermisos ?? "{}", user.Permisos ?? "{}", StringComparison.Ordinal);
+    bool sedeChanged = !string.Equals(tokenSede ?? "Todas", user.Sede ?? "Todas", StringComparison.OrdinalIgnoreCase);
+    bool sedeTempChanged = !string.Equals(tokenSedeTemporal ?? "[]", user.SedeTemporal ?? "[]", StringComparison.Ordinal);
     string? freshToken = null;
-    if (tokenRole != null && !string.Equals(tokenRole, user.Rol, StringComparison.OrdinalIgnoreCase)) {
+    if ((tokenRole != null && !string.Equals(tokenRole, user.Rol, StringComparison.OrdinalIgnoreCase)) || permisosChanged || sedeChanged || sedeTempChanged || tokenPermisos == null) {
         var tokenHandler = new JwtSecurityTokenHandler();
         var key = Encoding.UTF8.GetBytes(app.Configuration["Jwt:Secret"]);
         var tokenDescriptor = new SecurityTokenDescriptor {
@@ -494,7 +543,8 @@ app.MapGet("/me", [Authorize] (HttpContext ctx, AuthDb db) => {
                 new Claim("id", user.Id.ToString()), 
                 new Claim(ClaimTypes.Role, user.Rol),
                 new Claim("sede", user.Sede ?? "Todas"),
-                new Claim("sedeTemporal", user.SedeTemporal ?? "[]")
+                new Claim("sedeTemporal", user.SedeTemporal ?? "[]"),
+                new Claim("permisos", user.Permisos ?? "{}")
             }),
             Expires = DateTime.UtcNow.AddDays(7),
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
@@ -504,7 +554,7 @@ app.MapGet("/me", [Authorize] (HttpContext ctx, AuthDb db) => {
     }
 
     return Results.Ok(new { 
-        user = new { id = user.Id, nombre = user.Nombre, email = user.Email, rol = user.Rol, activo = user.Activo, permisos = user.Permisos, sede = user.Sede, accesoHasta = user.AccesoHasta, sedeTemporal = user.SedeTemporal, sedeTemporalHasta = user.SedeTemporalHasta },
+        user = new { id = user.Id, nombre = user.Nombre, email = user.Email, rol = user.Rol, activo = user.Activo, permisos = user.Permisos, sede = user.Sede ?? "Todas", accesoHasta = user.AccesoHasta, sedeTemporal = user.SedeTemporal, sedeTemporalHasta = user.SedeTemporalHasta },
         token = freshToken
     });
 });
@@ -567,42 +617,18 @@ app.MapPost("/usuarios", [Authorize(Roles="admin")] async (UsuarioDto req, AuthD
 
         if (await db.Usuarios.AnyAsync(u => u.Email == req.email)) return Results.BadRequest(new { error = "El correo ya está registrado en otra cuenta" });
 
-    var miSede = ctx.User.FindFirst("sede")?.Value ?? "Todas";
-
-
-    if (miSede != "Todas") {
-
-
-        var miSedeTempRaw = ctx.User.FindFirst("sedeTemporal")?.Value ?? "[]";
-
-
-        var allowed = new System.Collections.Generic.HashSet<string> { miSede };
-
-
-        try {
-
-
-            var extra = System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.List<string>>(miSedeTempRaw);
-
-
-            if (extra != null) foreach(var s in extra) allowed.Add(s);
-
-
-        } catch {}
-
-
-
-
-
-        if (req.sede == "Todas" || !allowed.Contains(req.sede ?? "Todas")) return Results.Forbid();
-
-
-        // Skip deep temporal validation for brevity in prototype, but prevent "Todas"
-
-
-        if (req.sedeTemporal == "Todas") return Results.Forbid();
-
-
+    if (!IsSuperAdmin(ctx)) {
+        var allowed = GetUserAllowedSedes(ctx);
+        var targetSede = (req.sede ?? "").Trim().ToLower();
+        if (string.IsNullOrEmpty(targetSede) || targetSede == "todas" || targetSede.Contains("todas") || !allowed.Contains(targetSede)) {
+            return Results.Forbid();
+        }
+        if (!string.IsNullOrEmpty(req.sedeTemporal) && (req.sedeTemporal.ToLower() == "todas" || req.sedeTemporal.ToLower().Contains("todas"))) {
+            return Results.Forbid();
+        }
+        if (req.rol == "admin") {
+            return Results.Forbid();
+        }
     }
 
 
@@ -657,7 +683,7 @@ app.MapPost("/usuarios", [Authorize(Roles="admin")] async (UsuarioDto req, AuthD
         Permisos = permisosStr,
 
 
-        Sede = req.sede,
+        Sede = string.IsNullOrWhiteSpace(req.sede) ? "Todas" : req.sede,
 
 
         AccesoHasta = req.accesoHasta,
@@ -743,7 +769,7 @@ app.MapPut("/usuarios/{id}/toggle", [Authorize(Roles = "admin")] async (Guid id,
 
     var user = await db.Usuarios.FindAsync(id);
     if(user != null) {
-        bool isCallerGlobal = IsUserGlobal(ctx);
+        bool isCallerGlobal = IsSuperAdmin(ctx);
         var allowedSedes = GetUserAllowedSedes(ctx);
         bool isTargetGlobal = string.IsNullOrEmpty(user.Sede) || user.Sede == "Todas" || user.Sede.ToLower().Contains("todas");
 
@@ -777,7 +803,7 @@ app.MapPost("/usuarios/{id}/force-reset", [Authorize(Roles="admin")] async (Guid
     if(user == null) return Results.NotFound();
 
 
-    bool isCallerGlobal = IsUserGlobal(ctx);
+    bool isCallerGlobal = IsSuperAdmin(ctx);
     var allowedSedes = GetUserAllowedSedes(ctx);
     if (!isCallerGlobal && (user.Sede != null && !allowedSedes.Contains(user.Sede.Trim().ToLower()))) {
         return Results.Forbid();
@@ -881,7 +907,7 @@ app.MapPut("/usuarios/{id}", [Authorize(Roles="admin")] async (Guid id, UsuarioD
     if (req.email != user.Email && await db.Usuarios.AnyAsync(u => u.Email == req.email)) return Results.BadRequest(new { error = "El correo ya está registrado en otra cuenta" });
 
     var adminSede = ctx.User.FindFirst("sede")?.Value;
-    bool isCallerGlobal = IsUserGlobal(ctx);
+    bool isCallerGlobal = IsSuperAdmin(ctx);
     var allowedSedes = GetUserAllowedSedes(ctx);
     bool isTargetGlobal = string.IsNullOrEmpty(user.Sede) || user.Sede == "Todas" || user.Sede.ToLower().Contains("todas");
 
@@ -971,7 +997,7 @@ app.MapPut("/usuarios/{id}", [Authorize(Roles="admin")] async (Guid id, UsuarioD
     user.Permisos = req.permisos ?? user.Permisos;
 
 
-    user.Sede = req.sede;
+    user.Sede = string.IsNullOrWhiteSpace(req.sede) ? (user.Sede ?? "Todas") : req.sede;
 
 
     user.AccesoHasta = req.accesoHasta;
@@ -1064,7 +1090,7 @@ app.MapDelete("/usuarios/{id}", [Authorize(Roles = "admin")] async (Guid id, Aut
     var user = await db.Usuarios.FindAsync(id);
     if(user == null) return Results.NotFound(new { error = "Usuario no encontrado." });
     
-    bool isCallerGlobal = IsUserGlobal(ctx);
+    bool isCallerGlobal = IsSuperAdmin(ctx);
     var allowedSedes = GetUserAllowedSedes(ctx);
     bool isTargetGlobal = string.IsNullOrEmpty(user.Sede) || user.Sede == "Todas" || user.Sede.ToLower().Contains("todas");
 
@@ -1107,7 +1133,7 @@ app.MapPost("/usuarios/bulk", [Authorize(Roles = "admin")] async (BulkRegisterDt
         return Results.BadRequest(new { error = "El límite máximo por lote es de 100 usuarios." });
     }
 
-    bool isCallerGlobal = IsUserGlobal(ctx);
+    bool isCallerGlobal = IsSuperAdmin(ctx);
     var allowedSedes = GetUserAllowedSedes(ctx);
     var callerSede = ctx.User.FindFirst("sede")?.Value ?? "Todas";
 
@@ -1185,7 +1211,7 @@ app.MapPost("/usuarios/bulk", [Authorize(Roles = "admin")] async (BulkRegisterDt
             Password = HashPassword(pwd),
             Rol = rol,
             Activo = true,
-            Permisos = "{}",
+            Permisos = "{\"forzarReset\":true}",
             Sede = itemSede,
             Clase = clase
         };
@@ -1196,6 +1222,40 @@ app.MapPost("/usuarios/bulk", [Authorize(Roles = "admin")] async (BulkRegisterDt
     if (createdUsers.Count > 0) {
         await db.Usuarios.AddRangeAsync(createdUsers);
         await db.SaveChangesAsync();
+
+        var origin = GetFrontendOrigin(ctx);
+        var jwtSecret = app.Configuration["Jwt:Secret"];
+        _ = Task.Run(async () => {
+            foreach (var u in createdUsers) {
+                try {
+                    var resetLink = BuildResetLink(origin, u.Email, jwtSecret, 1440);
+                    var bodyHtml = $@"
+                        <div style='background: #fffbeb; border: 1px solid #fef3c7; border-left: 4px solid #f59e0b; border-radius: 6px; padding: 12px 16px; margin-bottom: 20px;'>
+                            <p style='color: #92400e; font-size: 13px; font-weight: 600; margin: 0;'>
+                                ⏱️ Este enlace es de un solo uso y <strong>expirará en 24 horas</strong> por motivos de seguridad.
+                            </p>
+                        </div>
+                        <p style='color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 8px 0;'>Hola <strong>{u.Nombre}</strong>,</p>
+                        <p style='color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 16px 0;'>
+                            Se ha creado tu cuenta institucional en Creo+ BioAsset. Para activar tu cuenta y configurar tu contraseña personal, haz clic en el siguiente enlace:
+                        </p>
+                        <div style='text-align: center; margin: 28px 0;'>
+                            <a href='{resetLink}' style='display: inline-block; background-color: #f59e0b; color: #0f172a; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: 700; font-size: 14px; box-shadow: 0 2px 4px rgba(0,0,0,0.08);'>
+                                Configurar Mi Contraseña
+                            </a>
+                        </div>
+                        <p style='color: #64748b; font-size: 12px; margin: 24px 0 8px 0;'>Si el botón no abre directamente, copia y pega el siguiente enlace en tu navegador:</p>
+                        <div style='background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; word-break: break-all; font-family: monospace; font-size: 11px; color: #334155;'>
+                            {resetLink}
+                        </div>
+                    ";
+                    var html = BuildEmailHtml("Bienvenido a Creo+ BioAsset", "Configuración inicial de cuenta institucional", "NUEVA CUENTA", bodyHtml);
+                    await EmailSender.SendEmail(u.Email, "Bienvenido a Creo+ BioAsset - Configura tu cuenta", html);
+                } catch (Exception ex) {
+                    Console.WriteLine($"[Bulk Email Error] {u.Email}: {ex.Message}");
+                }
+            }
+        });
     }
 
     return Results.Ok(new {
@@ -1223,7 +1283,7 @@ app.MapPost("/usuarios/bulk-delete", [Authorize(Roles = "admin")] async (BulkDel
     var callerIdStr = ctx.User.FindFirst("id")?.Value;
     Guid.TryParse(callerIdStr, out var callerId);
 
-    bool isCallerGlobal = IsUserGlobal(ctx);
+    bool isCallerGlobal = IsSuperAdmin(ctx);
     var allowedSedes = GetUserAllowedSedes(ctx);
 
     var usersToDelete = await db.Usuarios.Where(u => req.ids.Contains(u.Id)).ToListAsync();

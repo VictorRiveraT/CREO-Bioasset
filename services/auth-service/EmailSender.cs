@@ -5,47 +5,18 @@ using System.Text.Json;
 using System.Threading.Tasks;
 
 public static class EmailSender {
-    private static readonly string ResendApiKey = Environment.GetEnvironmentVariable("RESEND_API_KEY") ?? "";
-    private static readonly string SendGridApiKey = Environment.GetEnvironmentVariable("SENDGRID_API_KEY") ?? "";
     private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
 
     public static async Task SendEmail(string to, string subject, string bodyHtml) {
-        // 1. Intentar envío ultrarrápido con Resend
-        if (!string.IsNullOrWhiteSpace(ResendApiKey)) {
+        var sendGridKey = Environment.GetEnvironmentVariable("SENDGRID_API_KEY") ?? "";
+        var resendKey = Environment.GetEnvironmentVariable("RESEND_API_KEY") ?? "";
+        var senderEmail = Environment.GetEnvironmentVariable("SENDGRID_FROM_EMAIL") 
+                       ?? Environment.GetEnvironmentVariable("SENDER_EMAIL") 
+                       ?? "lauvic1831@gmail.com";
+
+        // 1. Intentar envío ultrarrápido con SendGrid (Proveedor principal con dominio/identidad verificada)
+        if (!string.IsNullOrWhiteSpace(sendGridKey)) {
             try {
-                var resendPayload = new {
-                    from = "BioAsset Services <onboarding@resend.dev>",
-                    to = new[] { to },
-                    subject = subject,
-                    html = bodyHtml
-                };
-
-                var resendJson = JsonSerializer.Serialize(resendPayload);
-                var resendContent = new StringContent(resendJson, Encoding.UTF8, "application/json");
-
-                using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.resend.com/emails") {
-                    Content = resendContent
-                };
-                request.Headers.Add("Authorization", $"Bearer {ResendApiKey}");
-
-                var resendResponse = await _httpClient.SendAsync(request);
-
-                if (resendResponse.IsSuccessStatusCode) {
-                    Console.WriteLine($"[Resend] Email enviado exitosamente a {to} en tiempo real.");
-                    return;
-                } else {
-                    var error = await resendResponse.Content.ReadAsStringAsync();
-                    Console.WriteLine($"[Resend] No se pudo enviar por Resend ({error}). Intentando fallback con SendGrid...");
-                }
-            } catch (Exception ex) {
-                Console.WriteLine($"[Resend] Excepción al enviar: {ex.Message}");
-            }
-        }
-
-        // 2. Fallback con SendGrid si Resend no está configurado con dominio público para ese destinatario
-        if (!string.IsNullOrWhiteSpace(SendGridApiKey)) {
-            try {
-                var senderEmail = Environment.GetEnvironmentVariable("SENDGRID_FROM_EMAIL") ?? Environment.GetEnvironmentVariable("SENDER_EMAIL") ?? "notificaciones@bioasset.pe";
                 var payload = new {
                     personalizations = new[] {
                         new {
@@ -65,18 +36,51 @@ public static class EmailSender {
                 using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.sendgrid.com/v3/mail/send") {
                     Content = content
                 };
-                request.Headers.Add("Authorization", $"Bearer {SendGridApiKey}");
+                request.Headers.Add("Authorization", $"Bearer {sendGridKey}");
 
                 var response = await _httpClient.SendAsync(request);
 
                 if (response.IsSuccessStatusCode) {
-                    Console.WriteLine($"[SendGrid Fallback] Email enviado exitosamente a {to}");
+                    Console.WriteLine($"[SendGrid] Email enviado exitosamente a {to} desde {senderEmail}");
+                    return;
                 } else {
                     var error = await response.Content.ReadAsStringAsync();
-                    Console.WriteLine($"[SendGrid Fallback] Error mandando email: {error}");
+                    Console.WriteLine($"[SendGrid] Error enviando email ({response.StatusCode}): {error}. Intentando fallback con Resend...");
                 }
             } catch (Exception e) {
-                Console.WriteLine($"[SendGrid Fallback] Exception mandando email: {e.Message}");
+                Console.WriteLine($"[SendGrid] Excepción al enviar: {e.Message}. Intentando fallback con Resend...");
+            }
+        }
+
+        // 2. Fallback con Resend
+        if (!string.IsNullOrWhiteSpace(resendKey)) {
+            try {
+                var resendPayload = new {
+                    from = "BioAsset Services <onboarding@resend.dev>",
+                    to = new[] { to },
+                    subject = subject,
+                    html = bodyHtml
+                };
+
+                var resendJson = JsonSerializer.Serialize(resendPayload);
+                var resendContent = new StringContent(resendJson, Encoding.UTF8, "application/json");
+
+                using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.resend.com/emails") {
+                    Content = resendContent
+                };
+                request.Headers.Add("Authorization", $"Bearer {resendKey}");
+
+                var resendResponse = await _httpClient.SendAsync(request);
+
+                if (resendResponse.IsSuccessStatusCode) {
+                    Console.WriteLine($"[Resend Fallback] Email enviado exitosamente a {to} en tiempo real.");
+                    return;
+                } else {
+                    var error = await resendResponse.Content.ReadAsStringAsync();
+                    Console.WriteLine($"[Resend Fallback] No se pudo enviar por Resend: {error}");
+                }
+            } catch (Exception ex) {
+                Console.WriteLine($"[Resend Fallback] Excepción al enviar: {ex.Message}");
             }
         }
     }

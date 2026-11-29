@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  ShieldAlert,
 } from "lucide-react";
 import { AppShell } from "@/components/bioasset/AppShell";
 import { EquipmentDialog, IncidentDialog } from "@/components/bioasset/dialogs";
@@ -61,7 +62,26 @@ const PAGE_SIZE = 10;
 
 function EquiposPage() {
   const navigate = useNavigate();
-  const { db, canEdit, locationName, locationFullName, categorias, estadosEquipo, clasesActivo, resolveEquipmentClase } = useBio();
+  const { db, canView, canEdit, locationName, locationFullName, categorias, estadosEquipo, clasesActivo, resolveEquipmentClase } = useBio();
+
+  if (!canView("inventario")) {
+    return (
+      <AppShell title="Inventario" description="Equipos biomédicos">
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
+            <ShieldAlert className="size-10" />
+          </div>
+          <h2 className="text-xl font-semibold">Acceso restringido</h2>
+          <p className="mt-2 text-sm text-muted-foreground max-w-md">
+            No tienes permisos para visualizar el inventario de equipos biomédicos.
+          </p>
+          <Button asChild className="mt-6" variant="outline">
+            <Link to="/">Volver al Inicio</Link>
+          </Button>
+        </div>
+      </AppShell>
+    );
+  }
   const searchParams = Route.useSearch();
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("todas");
