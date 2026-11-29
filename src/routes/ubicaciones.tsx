@@ -365,25 +365,6 @@ function LocationDialog({
 function UbicacionesPage() {
   const { db, user, canView, canEdit, toggleLocation, deleteLocation } = useBio();
 
-  if (!canView("ubicaciones")) {
-    return (
-      <AppShell title="Ubicaciones" description="Estructura hospitalaria por sedes">
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
-            <ShieldAlert className="size-10" />
-          </div>
-          <h2 className="text-xl font-semibold">Acceso restringido</h2>
-          <p className="mt-2 text-sm text-muted-foreground max-w-md">
-            No tienes permisos para visualizar el catálogo de sedes y ubicaciones.
-          </p>
-          <Button asChild className="mt-6" variant="outline">
-            <Link to="/">Volver al Inicio</Link>
-          </Button>
-        </div>
-      </AppShell>
-    );
-  }
-
   const isGlobalUser =
     ((user?.rol || "").toLowerCase() === "admin" &&
       (!(user?.sede) || (user?.sede || "").toLowerCase().includes("todas"))) ||
@@ -415,6 +396,25 @@ function UbicacionesPage() {
   const userSedeName = user?.sede && !user.sede.toLowerCase().includes("todas") ? user.sede : null;
   if (userSedeName && !agrupado[userSedeName]) {
     agrupado[userSedeName] = { "Piso 1": [] };
+  }
+
+  if (!canView("ubicaciones")) {
+    return (
+      <AppShell title="Ubicaciones" description="Estructura hospitalaria por sedes">
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
+            <ShieldAlert className="size-10" />
+          </div>
+          <h2 className="text-xl font-semibold">Acceso restringido</h2>
+          <p className="mt-2 text-sm text-muted-foreground max-w-md">
+            No tienes permisos para visualizar el catálogo de sedes y ubicaciones.
+          </p>
+          <Button asChild className="mt-6" variant="outline">
+            <Link to="/">Volver al Inicio</Link>
+          </Button>
+        </div>
+      </AppShell>
+    );
   }
 
   return (

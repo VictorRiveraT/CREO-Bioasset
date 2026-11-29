@@ -179,25 +179,6 @@ function AlertasPage() {
   const { db, updateAlerta, canView, canEdit } = useBio();
   const [sedeFilter, setSedeFilter] = useState("todas");
 
-  if (!canView("alertas")) {
-    return (
-      <AppShell title="Alertas de Mantenimiento" description="Centro de monitoreo clínico">
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
-            <ShieldAlert className="size-10" />
-          </div>
-          <h2 className="text-xl font-semibold">Acceso restringido</h2>
-          <p className="mt-2 text-sm text-muted-foreground max-w-md">
-            No tienes permisos para visualizar el módulo de alertas.
-          </p>
-          <Button asChild className="mt-6" variant="outline">
-            <Link to="/">Volver al Inicio</Link>
-          </Button>
-        </div>
-      </AppShell>
-    );
-  }
-
   const handleResolveAlert = async (alertId: string) => {
     if (!canEdit("alertas")) {
       toast.error("No tienes permisos para resolver alertas.");
@@ -298,6 +279,25 @@ function AlertasPage() {
 
   const alertasAccion = vencidos.length + proximos.length + incidenciasAbiertas.length + criticalAlerts.length;
   const seguimientoOperativo = enMantenimiento.length + fueraServicio.length;
+
+  if (!canView("alertas")) {
+    return (
+      <AppShell title="Alertas de Mantenimiento" description="Centro de monitoreo clínico">
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
+            <ShieldAlert className="size-10" />
+          </div>
+          <h2 className="text-xl font-semibold">Acceso restringido</h2>
+          <p className="mt-2 text-sm text-muted-foreground max-w-md">
+            No tienes permisos para visualizar el módulo de alertas.
+          </p>
+          <Button asChild className="mt-6" variant="outline">
+            <Link to="/">Volver al Inicio</Link>
+          </Button>
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell

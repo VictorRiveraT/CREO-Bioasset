@@ -40,25 +40,6 @@ const PAGE_SIZE = 10;
 
 function IncidenciasPage() {
   const { db, canView, canEdit, locationName } = useBio();
-
-  if (!canView("incidencias")) {
-    return (
-      <AppShell title="Incidencias" description="Gestión de averías y reportes clínicos">
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
-            <ShieldAlert className="size-10" />
-          </div>
-          <h2 className="text-xl font-semibold">Acceso restringido</h2>
-          <p className="mt-2 text-sm text-muted-foreground max-w-md">
-            No tienes permisos para visualizar el módulo de incidencias clínicas.
-          </p>
-          <Button asChild className="mt-6" variant="outline">
-            <Link to="/">Volver al Inicio</Link>
-          </Button>
-        </div>
-      </AppShell>
-    );
-  }
   const [q, setQ] = useState("");
   const [estadoFilter, setEstadoFilter] = useState("todos");
 
@@ -129,6 +110,25 @@ function IncidenciasPage() {
   }, [totalPages, currentPageClamped]);
 
   const hasActiveFilters = Boolean(q || estadoFilter !== "todos");
+
+  if (!canView("incidencias")) {
+    return (
+      <AppShell title="Incidencias" description="Gestión de averías y reportes clínicos">
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
+            <ShieldAlert className="size-10" />
+          </div>
+          <h2 className="text-xl font-semibold">Acceso restringido</h2>
+          <p className="mt-2 text-sm text-muted-foreground max-w-md">
+            No tienes permisos para visualizar el módulo de incidencias clínicas.
+          </p>
+          <Button asChild className="mt-6" variant="outline">
+            <Link to="/">Volver al Inicio</Link>
+          </Button>
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell

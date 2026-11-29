@@ -31,6 +31,23 @@ function ConfiguracionPage() {
   const { theme, setTheme, isAdmin, isBiomedico, user, canView, canEdit } = useBio();
   const [sendingQuickReport, setSendingQuickReport] = useState(false);
 
+  // Enviar reporte de prueba inmediato a mi correo
+  const handleSendQuickDailyReport = async () => {
+    if (!canEdit("reportes")) {
+      toast.error("No tienes permisos para emitir reportes.");
+      return;
+    }
+    setSendingQuickReport(true);
+    try {
+      await fetchApi("/alertas/trigger-daily", { method: "POST" });
+      toast.success(`Reporte diario enviado exitosamente a ${user?.email || "tu correo"}.`);
+    } catch (err: any) {
+      toast.error(err.message || "Error al enviar el reporte diario.");
+    } finally {
+      setSendingQuickReport(false);
+    }
+  };
+
   if (!canView("configuracion")) {
     return (
       <AppShell title="Configuración" description="Ajustes del sistema">
@@ -49,23 +66,6 @@ function ConfiguracionPage() {
       </AppShell>
     );
   }
-
-  // Enviar reporte de prueba inmediato a mi correo
-  const handleSendQuickDailyReport = async () => {
-    if (!canEdit("reportes")) {
-      toast.error("No tienes permisos para emitir reportes.");
-      return;
-    }
-    setSendingQuickReport(true);
-    try {
-      await fetchApi("/alertas/trigger-daily", { method: "POST" });
-      toast.success(`Reporte diario enviado exitosamente a ${user?.email || "tu correo"}.`);
-    } catch (err: any) {
-      toast.error(err.message || "Error al enviar el reporte diario.");
-    } finally {
-      setSendingQuickReport(false);
-    }
-  };
 
   return (
     <AppShell

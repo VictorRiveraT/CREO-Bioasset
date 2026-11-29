@@ -115,7 +115,17 @@ export function ControlesPage() {
     return Array.from(set);
   }, [db.locations]);
 
-  // Si no tiene permisos de ver controles, bloquear acceso
+  // Filtrado de opciones de catálogo según sede seleccionada
+  const opcionesFiltradas = (tipo: string) => {
+    return (db.opcionesCatalogo || [])
+      .filter((op) => op.tipo?.toLowerCase() === tipo.toLowerCase())
+      .filter((op) => {
+        if (sedeFiltro === "todas") return true;
+        return !op.sede || op.sede === "Todas" || op.sede.toLowerCase() === sedeFiltro.toLowerCase();
+      })
+      .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor));
+  };
+
   if (!canView("controles")) {
     return (
       <AppShell title="Controles" description="Módulo administrativo">
@@ -134,17 +144,6 @@ export function ControlesPage() {
       </AppShell>
     );
   }
-
-  // Filtrado de opciones de catálogo según sede seleccionada
-  const opcionesFiltradas = (tipo: string) => {
-    return (db.opcionesCatalogo || [])
-      .filter((op) => op.tipo?.toLowerCase() === tipo.toLowerCase())
-      .filter((op) => {
-        if (sedeFiltro === "todas") return true;
-        return !op.sede || op.sede === "Todas" || op.sede.toLowerCase() === sedeFiltro.toLowerCase();
-      })
-      .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.valor.localeCompare(b.valor));
-  };
 
   return (
     <AppShell

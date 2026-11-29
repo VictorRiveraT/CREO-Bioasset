@@ -181,25 +181,6 @@ function printReport(title: string, headers: string[], rows: any[][], filterSumm
 function ReportesPage() {
   const { db, locationName, userName, userAuditLabel, equipmentById, canView, canEdit } = useBio();
 
-  if (!canView("reportes")) {
-    return (
-      <AppShell title="Reportes y Exportaciones" description="Analítica e informes clínicos">
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
-            <ShieldAlert className="size-10" />
-          </div>
-          <h2 className="text-xl font-semibold">Acceso restringido</h2>
-          <p className="mt-2 text-sm text-muted-foreground max-w-md">
-            No tienes permisos para visualizar el módulo de reportes y exportaciones.
-          </p>
-          <Button asChild className="mt-6" variant="outline">
-            <Link to="/">Volver al Inicio</Link>
-          </Button>
-        </div>
-      </AppShell>
-    );
-  }
-
   const canEditReportes = canEdit("reportes");
 
   // Filter States
@@ -438,6 +419,25 @@ function ReportesPage() {
     });
     printReport("Reporte de Incidencias y Averías", headers, rows, filterSummary);
   };
+
+  if (!canView("reportes")) {
+    return (
+      <AppShell title="Reportes y Exportaciones" description="Analítica e informes clínicos">
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="rounded-full bg-destructive/10 p-4 text-destructive mb-4">
+            <ShieldAlert className="size-10" />
+          </div>
+          <h2 className="text-xl font-semibold">Acceso restringido</h2>
+          <p className="mt-2 text-sm text-muted-foreground max-w-md">
+            No tienes permisos para visualizar el módulo de reportes y exportaciones.
+          </p>
+          <Button asChild className="mt-6" variant="outline">
+            <Link to="/">Volver al Inicio</Link>
+          </Button>
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell
