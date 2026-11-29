@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/bioasset/AppShell";
 import { EquipmentDialog, IncidentDialog } from "@/components/bioasset/dialogs";
+import { BulkEquipmentDialog } from "@/components/bioasset/BulkEquipmentDialog";
 import { DueBadge, StatusBadge } from "@/components/bioasset/StatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -189,13 +190,16 @@ function EquiposPage() {
             </Link>
           </Button>
           {canEdit("inventario") && (
-            <EquipmentDialog
-              trigger={
-                <Button size="sm">
-                  <Plus className="size-4" /> Registrar equipo
-                </Button>
-              }
-            />
+            <>
+              <BulkEquipmentDialog />
+              <EquipmentDialog
+                trigger={
+                  <Button size="sm">
+                    <Plus className="size-4" /> Registrar equipo
+                  </Button>
+                }
+              />
+            </>
           )}
         </div>
       }

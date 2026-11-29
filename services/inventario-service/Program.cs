@@ -718,6 +718,178 @@ app.MapPost("/activos", [Authorize(Roles = "admin,inventario,biomedico")] async 
     return Results.Created("", new { activo = dto, qrImage = qrBase64 });
 });
 
+app.MapPost("/activos/bulk", [Authorize(Roles = "admin,inventario,biomedico")] async (BulkActivosDto dto, InvDb db, HttpContext ctx) => {
+    if (dto?.items == null || dto.items.Count == 0) {
+        return Results.BadRequest(new { error = "No se recibieron equipos para registrar." });
+    }
+
+    if (dto.items.Count > 500) {
+        return Results.BadRequest(new { error = "El límite máximo de carga masiva por archivo es de 500 equipos." });
+    }
+
+    bool isGlobal = IsUserGlobal(ctx);
+    var allowedSedes = GetUserAllowedSedes(ctx);
+
+    var allUbicaciones = await db.Ubicaciones.ToListAsync();
+    var existingCodigos = await db.Activos.Select(a => a.Codigo.Trim().ToLower()).ToListAsync();
+    var existingSeries = await db.Activos.Where(a => !string.IsNullOrEmpty(a.Serie)).Select(a => a.Serie.Trim().ToLower()).ToListAsync();
+
+    var existingCodigoSet = new HashSet<string>(existingCodigos);
+    var existingSerieSet = new HashSet<string>(existingSeries);
+
+    var batchCodigoSet = new HashSet<string>();
+    var batchSerieSet = new HashSet<string>();
+
+    var activosToInsert = new List<Activo>();
+    var movimientosToInsert = new List<Movimiento>();
+
+    var userIdStr = ctx.User.FindFirst("id")?.Value ?? ctx.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+    Guid usuarioId = Guid.Empty;
+    if (!string.IsNullOrEmpty(userIdStr)) Guid.TryParse(userIdStr, out usuarioId);
+
+    var errors = new List<string>();
+
+    for (int i = 0; i < dto.items.Count; i++) {
+        var item = dto.items[i];
+        int rowNum = i + 1;
+        var cleanCodigo = (item.codigo ?? "").Trim();
+        var cleanNombre = (item.nombre ?? "").Trim();
+        var cleanSerie = (item.serie ?? "").Trim();
+
+        if (string.IsNullOrEmpty(cleanCodigo)) {
+            errors.Add($"Fila #{rowNum}: El código patrimonial es obligatorio.");
+            continue;
+        }
+
+        if (string.IsNullOrEmpty(cleanNombre)) {
+            errors.Add($"Fila #{rowNum} ({cleanCodigo}): El nombre del equipo es obligatorio.");
+            continue;
+        }
+
+        var lowerCodigo = cleanCodigo.ToLowerInvariant();
+        if (batchCodigoSet.Contains(lowerCodigo)) {
+            errors.Add($"Fila #{rowNum}: El código patrimonial '{cleanCodigo}' está duplicado dentro del mismo lote.");
+            continue;
+        }
+        if (existingCodigoSet.Contains(lowerCodigo)) {
+            errors.Add($"Fila #{rowNum}: Ya existe un equipo registrado con el código patrimonial '{cleanCodigo}'.");
+            continue;
+        }
+        batchCodigoSet.Add(lowerCodigo);
+
+        if (!string.IsNullOrEmpty(cleanSerie)) {
+            var lowerSerie = cleanSerie.ToLowerInvariant();
+            if (batchSerieSet.Contains(lowerSerie)) {
+                errors.Add($"Fila #{rowNum}: El número de serie '{cleanSerie}' está duplicado dentro del mismo lote.");
+                continue;
+            }
+            if (existingSerieSet.Contains(lowerSerie)) {
+                errors.Add($"Fila #{rowNum}: Ya existe un equipo registrado con el número de serie '{cleanSerie}'.");
+                continue;
+            }
+            batchSerieSet.Add(lowerSerie);
+        }
+
+        Ubicacion? ubicacion = null;
+        if (item.ubicacionId.HasValue && item.ubicacionId.Value != Guid.Empty) {
+            ubicacion = allUbicaciones.FirstOrDefault(u => u.Id == item.ubicacionId.Value);
+        }
+
+        if (ubicacion == null && !string.IsNullOrWhiteSpace(item.ubicacionNombre)) {
+            var cleanUbiNombre = item.ubicacionNombre.Trim().ToLowerInvariant();
+            var cleanSede = (item.sede ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(cleanSede)) {
+                ubicacion = allUbicaciones.FirstOrDefault(u => 
+                    u.Nombre.Trim().ToLowerInvariant() == cleanUbiNombre && 
+                    u.Sede.Trim().ToLowerInvariant() == cleanSede
+                );
+            }
+            if (ubicacion == null) {
+                ubicacion = allUbicaciones.FirstOrDefault(u => u.Nombre.Trim().ToLowerInvariant() == cleanUbiNombre);
+            }
+        }
+
+        if (ubicacion == null && !string.IsNullOrWhiteSpace(item.sede)) {
+            var cleanSede = item.sede.Trim().ToLowerInvariant();
+            ubicacion = allUbicaciones.FirstOrDefault(u => u.Sede.Trim().ToLowerInvariant() == cleanSede && u.Activo);
+        }
+
+        if (ubicacion == null) {
+            ubicacion = allUbicaciones.FirstOrDefault(u => u.Activo) ?? allUbicaciones.FirstOrDefault();
+        }
+
+        if (ubicacion == null) {
+            errors.Add($"Fila #{rowNum} ({cleanCodigo}): No se encontró una ubicación válida para asignar al equipo.");
+            continue;
+        }
+
+        if (!isGlobal) {
+            var ubiSedeNorm = (ubicacion.Sede ?? "").Trim().ToLowerInvariant();
+            if (!allowedSedes.Contains(ubiSedeNorm)) {
+                errors.Add($"Fila #{rowNum} ({cleanCodigo}): No tienes permisos para registrar equipos en la sede '{ubicacion.Sede}'.");
+                continue;
+            }
+        }
+
+        var newActivo = new Activo {
+            Id = Guid.NewGuid(),
+            Codigo = cleanCodigo,
+            Nombre = cleanNombre,
+            Categoria = string.IsNullOrWhiteSpace(item.categoria) ? "General" : item.categoria.Trim(),
+            Marca = item.marca?.Trim() ?? "",
+            Modelo = item.modelo?.Trim() ?? "",
+            Serie = cleanSerie,
+            UbicacionId = ubicacion.Id,
+            Estado = string.IsNullOrWhiteSpace(item.estado) ? "Operativo" : item.estado.Trim(),
+            Criticidad = string.IsNullOrWhiteSpace(item.criticidad) ? "Media" : item.criticidad.Trim(),
+            ClaseActivo = string.IsNullOrWhiteSpace(item.claseActivo) ? "Equipo Biomédico" : item.claseActivo.Trim(),
+            FechaAdquisicion = string.IsNullOrWhiteSpace(item.fechaAdquisicion) ? DateTime.UtcNow.ToString("yyyy-MM-dd") : item.fechaAdquisicion.Trim(),
+            ProximoMantenimiento = string.IsNullOrWhiteSpace(item.proximoMantenimiento) ? DateTime.UtcNow.AddMonths(6).ToString("yyyy-MM-dd") : item.proximoMantenimiento.Trim(),
+            IsActivo = true
+        };
+
+        activosToInsert.Add(newActivo);
+
+        movimientosToInsert.Add(new Movimiento {
+            Id = Guid.NewGuid(),
+            EquipoId = newActivo.Id,
+            OrigenId = null,
+            DestinoId = newActivo.UbicacionId,
+            Fecha = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss"),
+            UsuarioId = usuarioId,
+            Motivo = "Alta inicial",
+            Observaciones = "Carga masiva Excel"
+        });
+    }
+
+    if (errors.Count > 0) {
+        return Results.BadRequest(new { 
+            error = "Se encontraron errores lógicos en el lote de equipos.", 
+            details = errors,
+            failedCount = errors.Count,
+            validCount = activosToInsert.Count
+        });
+    }
+
+    if (activosToInsert.Count == 0) {
+        return Results.BadRequest(new { error = "No se encontraron equipos válidos para registrar." });
+    }
+
+    db.Activos.AddRange(activosToInsert);
+    db.Movimientos.AddRange(movimientosToInsert);
+    await db.SaveChangesAsync();
+
+    foreach (var a in activosToInsert) {
+        EventBus.Publish("activos_q", new { Action = "Created", Data = a });
+    }
+
+    return Results.Ok(new { 
+        count = activosToInsert.Count, 
+        message = $"Se registraron {activosToInsert.Count} equipos exitosamente.",
+        items = activosToInsert 
+    });
+});
+
 app.MapMethods("/activos/{id}", new[]{"PATCH"}, [Authorize(Roles = "admin,inventario,biomedico,asistencial,tecnico")] async (Guid id, System.Text.Json.Nodes.JsonObject patch, InvDb db, HttpContext ctx) => {
     var a = await db.Activos.FindAsync(id);
     if(a==null) return Results.NotFound();
@@ -1170,3 +1342,24 @@ static class EventBus {
         }
     }
 }
+
+public record BulkActivoItem(
+    string codigo,
+    string nombre,
+    string? categoria = null,
+    string? marca = null,
+    string? modelo = null,
+    string? serie = null,
+    Guid? ubicacionId = null,
+    string? ubicacionNombre = null,
+    string? sede = null,
+    string? estado = null,
+    string? criticidad = null,
+    string? claseActivo = null,
+    string? fechaAdquisicion = null,
+    string? proximoMantenimiento = null
+);
+
+public record BulkActivosDto(
+    List<BulkActivoItem> items
+);

@@ -282,6 +282,23 @@ interface Ctx {
 
   addEquipment: (e: Omit<Equipment, "id" | "activo">) => Promise<any>;
 
+  addEquipmentsBulk: (items: Array<{
+    codigo: string;
+    nombre: string;
+    categoria?: string;
+    marca?: string;
+    modelo?: string;
+    serie?: string;
+    ubicacionId?: string;
+    ubicacionNombre?: string;
+    sede?: string;
+    estado?: string;
+    criticidad?: string;
+    claseActivo?: string;
+    fechaAdquisicion?: string;
+    proximoMantenimiento?: string;
+  }>) => Promise<{ count: number; message: string; items: any[] }>;
+
   updateEquipment: (id: string, patch: Partial<Equipment>) => Promise<void>;
 
   addMovement: (m: Omit<Movement, "id" | "usuarioId">) => Promise<void>;
@@ -990,6 +1007,15 @@ export function BioAssetProvider({ children }: { children: ReactNode }) {
 
       await fetchDb();
 
+      return res;
+    },
+
+    addEquipmentsBulk: async (items) => {
+      const res = await fetchApi("/inventario/activos/bulk", {
+        method: "POST",
+        body: JSON.stringify({ items }),
+      });
+      await fetchDb();
       return res;
     },
 
